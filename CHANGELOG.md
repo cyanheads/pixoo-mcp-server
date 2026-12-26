@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [1.5.2](changelog/1.5.x/1.5.2.md) — 2026-12-25
+
+Arrowheads and the sun disk line up with their strokes at 12 and 16 px. Animated WebPs play upright, and device GIFs preserve up to 256 colors per frame.
+
 ## [1.5.1](changelog/1.5.x/1.5.1.md) — 2026-11-21
 
 A one-frame scene that sets an effect or a keyframed animate now returns a notice naming what will not play. A non-Pixoo reply at PIXOO_IP fails device_invalid_response, a cancelled push stops sending device commands, and pixoo-toolkit 0.11 moves some icon pixels.

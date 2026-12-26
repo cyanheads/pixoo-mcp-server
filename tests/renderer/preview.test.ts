@@ -96,6 +96,28 @@ describe('buildContactSheet', () => {
     expect(colors).not.toContainEqual(grid.cell(1, 1));
   });
 
+  it('scales pixels on black, with gray only in the gutters and unused tiles', async () => {
+    const first = new Canvas(64);
+    first.buffer.set([200, 60, 0, 128]);
+    first.setPixel(1, 0, [1, 2, 3]);
+    const block = await buildContactSheet([first, new Canvas(64), new Canvas(64)]);
+    const { data, info } = await sharp(Buffer.from(block.data, 'base64'))
+      .removeAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const pixel = (x: number, y: number) => {
+      const index = (y * info.width + x) * 3;
+      return [...data.subarray(index, index + 3)];
+    };
+    expect(pixel(2, 2)).toEqual([100, 30, 0]);
+    expect(pixel(3, 2)).toEqual([1, 2, 3]);
+    expect(pixel(2, 3)).toEqual([0, 0, 0]);
+    expect(pixel(192, 0)).toEqual([48, 48, 48]);
+    expect(pixel(193, 0)).toEqual([48, 48, 48]);
+    expect(pixel(194, 0)).toEqual([0, 0, 0]);
+    expect(pixel(194, 194)).toEqual([48, 48, 48]);
+  });
+
   it('differs from every single constituent frame', async () => {
     const frames = solidFrames([
       [255, 0, 0],
@@ -233,6 +255,22 @@ describe('panel-size GIF', () => {
     expect(pixel(1, 0, 0)).toEqual([0, 0, 0]);
     expect(pixel(1, 1, 0)).toEqual([0, 255, 0]);
     expect(pixel(0, 0, 0)).toEqual([255, 0, 0]);
+  });
+
+  it('preserves all 256 close colors in each frame of a device download', async () => {
+    const expected = Buffer.alloc(41 * 256 * 3);
+    const frames = Array.from({ length: 41 }, (_, i) => {
+      const frame = new Canvas(16);
+      for (let p = 0; p < 256; p++) {
+        const color: RGB = [p % 8, (p >> 3) % 8, (p >> 6) + i];
+        expected.set(color, (i * 256 + p) * 3);
+        frame.setPixel(p % 16, Math.floor(p / 16), color);
+      }
+      return frame;
+    });
+    const gif = encodePanelGif(frames, 100);
+    const decoded = await sharp(gif, { animated: true }).raw().toBuffer();
+    expect(decoded.equals(expected)).toBe(true);
   });
 
   it('loops forever', async () => {

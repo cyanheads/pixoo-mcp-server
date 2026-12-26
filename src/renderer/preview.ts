@@ -32,7 +32,7 @@ const PREVIEW_BUDGET_PX = 512;
 
 /** Gutter between contact-sheet tiles, which also fills the grid's unused cells. */
 const SHEET_GAP_PX = 2;
-const SHEET_GAP_COLOR = { r: 48, g: 48, b: 48 };
+const SHEET_GAP_GRAY = 48;
 
 /** Encode a single canvas as a base64 PNG content block (8× upscaled → 512px). */
 export function encodePreviewBlock(canvas: Canvas): ImageContentBlock {
@@ -56,35 +56,48 @@ export async function buildContactSheet(frames: Canvas[]): Promise<ImageContentB
 
   const fit = Math.floor((PREVIEW_BUDGET_PX + SHEET_GAP_PX) / (first.width + SHEET_GAP_PX)) ** 2;
   const keep = Math.min(frames.length, fit);
-  const kept = new Set(
-    Array.from({ length: keep }, (_, k) => Math.floor((k * frames.length) / keep)),
-  );
-  const tiles = frames.filter((_, i) => kept.has(i));
-
-  const cols = Math.ceil(Math.sqrt(tiles.length));
-  const rows = Math.ceil(tiles.length / cols);
+  const cols = Math.ceil(Math.sqrt(keep));
+  const rows = Math.ceil(keep / cols);
   const scale = Math.max(
     1,
     Math.floor((PREVIEW_BUDGET_PX - (cols - 1) * SHEET_GAP_PX) / (cols * first.width)),
   );
   const pitch = first.width * scale + SHEET_GAP_PX;
 
+  // Assemble raw RGB rows so even a 784-tile sheet needs only one PNG encode.
+  const width = cols * pitch - SHEET_GAP_PX;
+  const height = rows * pitch - SHEET_GAP_PX;
+  const stride = width * 3;
+  const blockBytes = scale * 3;
+  const sheet = Buffer.alloc(stride * height, SHEET_GAP_GRAY);
+  let k = 0;
+  for (const [index, frame] of frames.entries()) {
+    if (index !== Math.floor((k * frames.length) / keep)) continue;
+    const rgb = frame.toRgbBuffer();
+    const left = (k % cols) * pitch;
+    const top = Math.floor(k / cols) * pitch;
+    k++;
+    for (let y = 0; y < frame.height; y++) {
+      const row = (top + y * scale) * stride + left * 3;
+      const start = y * frame.width * 3;
+      if (scale === 1) {
+        sheet.set(rgb.subarray(start, start + frame.width * 3), row);
+        continue;
+      }
+      for (let x = 0; x < frame.width; x++) {
+        const p = start + x * 3;
+        const offset = row + x * blockBytes;
+        sheet.fill(rgb.subarray(p, p + 3), offset, offset + blockBytes);
+      }
+      for (let dy = 1; dy < scale; dy++) {
+        sheet.copyWithin(row + dy * stride, row, row + frame.width * blockBytes);
+      }
+    }
+  }
+
   const { default: sharp } = await import('sharp');
-  const png = await sharp({
-    create: {
-      width: cols * pitch - SHEET_GAP_PX,
-      height: rows * pitch - SHEET_GAP_PX,
-      channels: 3,
-      background: SHEET_GAP_COLOR,
-    },
-  })
-    .composite(
-      tiles.map((frame, i) => ({
-        input: Buffer.from(canvasToPng(frame, scale)),
-        left: (i % cols) * pitch,
-        top: Math.floor(i / cols) * pitch,
-      })),
-    )
+  const png = await sharp(sheet, { raw: { width, height, channels: 3 } })
+    .ensureAlpha()
     .png()
     .toBuffer();
   return { type: 'image', data: png.toString('base64'), mimeType: 'image/png' };

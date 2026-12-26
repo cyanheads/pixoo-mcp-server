@@ -1,6 +1,6 @@
 # pixoo-mcp-server - Directory Structure
 
-Generated on: 2026-11-22 04:59:40
+Generated on: 2026-12-26 00:44:43
 
 ```text
 pixoo-mcp-server/
@@ -291,6 +291,7 @@ pixoo-mcp-server/
 ├── tsconfig.build.json
 ├── tsconfig.json
 ├── tsconfig.page-runtime.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

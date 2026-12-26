@@ -62,28 +62,13 @@ async function loadFrames(
   placement: Parameters<typeof loadImage>[1],
   maxFrames: number,
 ): Promise<LoadedAnimation> {
-  const { format, pages = 1, orientation = 1 } = await sharp(image).metadata();
-  if (ANIMATED_FORMATS.has(format)) {
-    /**
-     * The toolkit turns the pages upright as one stacked strip, which libvips refuses for
-     * a quarter turn and plays in reverse for a half turn or a vertical flip
-     * (cyanheads/pixoo-toolkit#67). Until it orients each page, an oriented animation
-     * loads its frames as stored: a lossless re-encode drops the EXIF tag and keeps the
-     * pixels, the timing, and the loop count (libwebp folds consecutive identical frames
-     * into one that holds their summed delay). Effort 0 decodes to the same frames as the
-     * default effort at a fraction of the time.
-     */
-    const source =
-      pages > 1 && orientation !== 1
-        ? await sharp(image, { animated: true }).webp({ lossless: true, effort: 0 }).toBuffer()
-        : image;
-    return loadAnimation(source, { ...placement, maxFrames });
-  }
+  const { format } = await sharp(image).metadata();
+  if (ANIMATED_FORMATS.has(format)) return loadAnimation(image, { ...placement, maxFrames });
   return { frames: [await loadImage(image, placement)], delays: [0], sourceFrames: 1 };
 }
 
 /**
- * The one per-frame speed that keeps the loop's length: the delays' total over the
+ * Approximate the loop length with one delay per frame. Use the total duration over the
  * frame count, rounded and clamped to the device's range. A source with no recorded
  * timing plays at {@link DEFAULT_SPEED_MS}.
  */
@@ -96,12 +81,12 @@ function loopSpeed(delays: readonly number[]): number {
 export const pixooPushImage = tool('pixoo_push_image', {
   title: 'pixoo_push_image',
   description:
-    'Load an image (absolute local path or https URL), resize it to fit the LED grid, and optionally push it to the display. An animated GIF or WebP pushes as an animation of up to maxFrames frames (default 40), sampled evenly from a longer source and played at the speed that keeps its loop length; past 40 frames it plays as one GIF the device downloads from this host. Returns the downsampled result as an image content block so you see exactly what the display received — for an animation, a grid of its frames, evenly sampled once they outnumber what fits the sheet. Nearest-neighbor kernel preserves pixel art; use lanczos3 or mitchell for photos. finish reduces the result to a small or fixed palette, optionally dithered.',
+    'Load an image (absolute local path or https URL), resize it to fit the LED grid, and optionally push it to the display. Animated GIFs and WebPs play at one speed that approximates the original loop duration by default. Longer animations are sampled evenly down to maxFrames (default 40). Above 40 rendered frames the device downloads one GIF from this host. The image content block previews the downsampled result before GIF encoding. Animations preview as a grid of frames, sampled evenly if they exceed the sheet capacity. Nearest-neighbor preserves pixel art. Use lanczos3 or mitchell for photos. finish reduces the result to a small or fixed palette, optionally dithered.',
   annotations: { idempotentHint: true, destructiveHint: false, openWorldHint: true },
 
   input: z.object({
     source: ImageSourceSchema.describe(
-      'Absolute local file path or https (not http) URL of the image to display; a relative path is rejected. An animated GIF or WebP, whatever its file name, pushes as an animation.',
+      'Absolute local file path or https (not http) URL of the image to display; a relative path is rejected. An animated GIF or WebP plays regardless of its file name. EXIF orientation applies to stills and to each WebP frame before resizing.',
     ),
     fit: z
       .enum(['contain', 'cover', 'fill'])
@@ -120,7 +105,7 @@ export const pixooPushImage = tool('pixoo_push_image', {
       .max(MAX_SPEED_MS)
       .optional()
       .describe(
-        "Milliseconds per frame for an animated source (10–2000). Default: the source's total duration over the pushed frame count, or 150 when it records no delays. A still ignores it.",
+        "Milliseconds per frame for an animated source (10–2000). Defaults to the source's total duration divided by the rendered frame count, rounded to whole milliseconds and clamped to this range, or 150 if no delays are recorded. A still ignores it.",
       ),
     maxFrames: z
       .number()
@@ -153,7 +138,9 @@ export const pixooPushImage = tool('pixoo_push_image', {
     speed: z
       .number()
       .optional()
-      .describe('Milliseconds per frame the animation plays at. Absent for a still.'),
+      .describe(
+        'Milliseconds per frame before GIF encoding rounds to the nearest 10 ms. Absent for a still.',
+      ),
     deviceState: z
       .object({
         reachable: z.boolean().describe('True if device responded.'),
@@ -177,7 +164,7 @@ export const pixooPushImage = tool('pixoo_push_image', {
       .array(z.string())
       .optional()
       .describe(
-        'Absolute paths to saved preview files: a PNG for a still, an 8× GIF at the pushed speed for an animation, or past 40 frames the panel-size GIF the device downloads. Present only when PIXOO_OUTPUT_DIR is configured.',
+        'Absolute paths to saved preview files: a PNG for a still, an 8× GIF for an animation, or past 40 frames the panel-size GIF the device downloads. Present only when PIXOO_OUTPUT_DIR is configured.',
       ),
   }),
 

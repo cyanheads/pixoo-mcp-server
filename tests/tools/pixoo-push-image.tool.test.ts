@@ -975,7 +975,7 @@ describe('pixooPushImage', () => {
     });
   });
 
-  describe('a WebP carrying an EXIF orientation: a still pushes upright, an animation as stored', () => {
+  describe('a WebP carrying an EXIF orientation pushes upright', () => {
     /** Every color the fixtures draw, by the letter a frame is read back in. */
     const COLORS: Record<string, readonly [number, number, number]> = {
       r: [255, 0, 0],
@@ -990,8 +990,8 @@ describe('pixooPushImage', () => {
     const LETTER_OF = new Map(
       Object.entries(COLORS).map(([letter, rgb]) => [rgb.join(','), letter]),
     );
-    /** The 4-frame animation, each frame stored 64×32: its left half, then its right half. */
-    const ANIMATION = ['rb', 'gy', 'mc', 'wo'];
+    // Four distinct quadrants per frame expose reflections as well as quarter turns.
+    const ANIMATION = ['rbgy', 'mcwo', 'yrbg', 'omcw'];
     const DELAYS = [30, 60, 90, 120];
 
     let dir: string;
@@ -999,10 +999,19 @@ describe('pixooPushImage', () => {
 
     const opaque = (letter: string) => [...COLORS[letter]!, 255];
 
-    /** A 64×32 PNG whose left and right halves are the RGBA `left` and `right`. */
-    function split(left: number[], right: number[]): Promise<Buffer> {
+    /** A 64×32 frame in reading order. By default the bottom half repeats the top. */
+    function split(
+      left: number[],
+      right: number[],
+      lowerLeft = left,
+      lowerRight = right,
+    ): Promise<Buffer> {
       const px = Buffer.alloc(64 * 32 * 4);
-      for (let p = 0; p < 64 * 32; p++) px.set(p % 64 < 32 ? left : right, p * 4);
+      for (let y = 0; y < 32; y++) {
+        const start = y * 64 * 4;
+        px.fill(Buffer.from(y < 16 ? left : lowerLeft), start, start + 32 * 4);
+        px.fill(Buffer.from(y < 16 ? right : lowerRight), start + 32 * 4, start + 64 * 4);
+      }
       return sharp(px, { raw: { width: 64, height: 32, channels: 4 } })
         .png()
         .toBuffer();
@@ -1018,16 +1027,22 @@ describe('pixooPushImage', () => {
       );
     }
 
-    /** A frame as stored, unrotated: contain places the 64×32 image at 1:1 in rows 16–47. */
-    const asStored = (halves: string) =>
-      Array.from({ length: 64 }, (_, y) =>
-        y < 16 || y >= 48 ? '.'.repeat(64) : `${halves[0]!.repeat(32)}${halves[1]!.repeat(32)}`,
-      );
+    // Each digit gives a source quadrant for the upright image, in reading order.
+    function upright(frame: string, order: string, portrait: boolean) {
+      const halfWidth = portrait ? 16 : 32;
+      const margin = '.'.repeat(32 - halfWidth);
+      const corners = [...order].map((index) => frame[Number(index)]!);
+      return Array.from({ length: 64 }, (_, y) => {
+        if (!portrait && (y < 16 || y >= 48)) return '.'.repeat(64);
+        const i = y < 32 ? 0 : 2;
+        return `${margin}${corners[i]!.repeat(halfWidth)}${corners[i + 1]!.repeat(halfWidth)}${margin}`;
+      });
+    }
 
     beforeAll(async () => {
       dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pixoo-push-webp-exif-'));
       const frames = await Promise.all(
-        ANIMATION.map((halves) => split(opaque(halves[0]!), opaque(halves[1]!))),
+        ANIMATION.map(([a, b, c, d]) => split(opaque(a!), opaque(b!), opaque(c!), opaque(d!))),
       );
       const animation = () =>
         sharp(frames, { join: { animated: true } }).webp({ lossless: true, delay: DELAYS });
@@ -1042,12 +1057,14 @@ describe('pixooPushImage', () => {
         sharp(repeat, { join: { animated: true } }).webp({ lossless: true, delay: [30, 60, 90] });
       const still = await split(opaque('r'), opaque('b'));
       const fixtures: Record<string, Promise<Buffer>> = {
-        o6: animation().withMetadata({ orientation: 6 }).toBuffer(),
-        o3: animation().withMetadata({ orientation: 3 }).toBuffer(),
+        repeat6: repeated().withMetadata({ orientation: 6 }).toBuffer(),
         still6: sharp(still).webp({ lossless: true }).withMetadata({ orientation: 6 }).toBuffer(),
         repeatUntagged: repeated().toBuffer(),
         repeat1: repeated().withMetadata({ orientation: 1 }).toBuffer(),
       };
+      for (let orientation = 1; orientation <= 8; orientation++) {
+        fixtures[`o${orientation}`] = animation().withMetadata({ orientation }).toBuffer();
+      }
       await Promise.all(
         Object.entries(fixtures).map(async ([name, data]) => {
           files[name] = path.join(dir, `${name}.webp`);
@@ -1067,9 +1084,18 @@ describe('pixooPushImage', () => {
       initPixooService(fakeConfig, fakeStorage);
     });
 
-    it.each([6, 3])(
-      'an animation tagged orientation %i pushes every frame unrotated, in source order, at the source delays',
-      async (orientation) => {
+    it.each([
+      [1, '0123'],
+      [2, '1032'],
+      [3, '3210'],
+      [4, '2301'],
+      [5, '0213'],
+      [6, '2031'],
+      [7, '3120'],
+      [8, '1302'],
+    ] as const)(
+      'orientation %i turns each frame upright in source order at one speed for the loop',
+      async (orientation, order) => {
         const source = files[`o${orientation}`]!;
         expect(await sharp(source).metadata()).toMatchObject({
           pages: 4,
@@ -1090,9 +1116,40 @@ describe('pixooPushImage', () => {
         });
         expect(client.pushAnimation).toHaveBeenCalledTimes(1);
         const [frames] = client.pushAnimation.mock.calls[0] as [Canvas[]];
-        expect(frames.map(rows)).toEqual(ANIMATION.map(asStored));
+        expect(frames.map(rows)).toEqual(
+          ANIMATION.map((frame) => upright(frame, order, orientation >= 5)),
+        );
+        expect(client.pushAnimation.mock.calls[0]![1]).toBe(75);
+        expect(resultText(result)).toContain('**Speed:** 75 ms per frame');
+        expect(result.content).toContainEqual(await buildContactSheet(frames));
       },
     );
+
+    it('samples an oriented https animation by content and applies the requested speed', async () => {
+      const client = stubDeviceState();
+      const source = 'https://images.test/rotated.png';
+      const bytes = await fs.readFile(files['o6']!);
+      const http = createFetchMock([{ match: source, respond: () => new Response(bytes) }]);
+      http.install();
+      try {
+        const result = await runToolContract(pixooPushImage, { source, maxFrames: 2, speed: 200 });
+        expect(result.structuredContent).toMatchObject({
+          pushed: true,
+          frames: 2,
+          sourceFrames: 4,
+          speed: 200,
+        });
+        expect(resultText(result)).toContain('**Frames:** 2 of 4 source frames');
+        const [frames, speed] = client.pushAnimation.mock.calls[0] as [Canvas[], number];
+        expect(speed).toBe(200);
+        expect(frames.map(rows)).toEqual([
+          upright('rbgy', '2031', true),
+          upright('yrbg', '2031', true),
+        ]);
+      } finally {
+        http.restore();
+      }
+    });
 
     it('a still tagged orientation 6 pushes upright: 32×64, red over blue, centered', async () => {
       expect(await sharp(files['still6']!).metadata()).toMatchObject({ orientation: 6 });
@@ -1116,6 +1173,7 @@ describe('pixooPushImage', () => {
     it.each([
       ['no orientation tag', 'repeatUntagged'],
       ['orientation 1', 'repeat1'],
+      ['orientation 6', 'repeat6'],
     ])(
       'an animation with %s pushes the frames the decoder reads, a repeated frame included',
       async (_label, name) => {
@@ -1180,7 +1238,7 @@ async function gradientGif(n: number): Promise<Uint8Array> {
   }
   const gif = sharp(raw, {
     raw: { width: side, height: side * n, channels: 4, pageHeight: side },
-  }).gif({ delay: Array(n).fill(100), loop: 0 });
+  }).gif({ delay: Array(n).fill(100), loop: 0, effort: 1 });
   return new Uint8Array(await gif.toBuffer());
 }
 

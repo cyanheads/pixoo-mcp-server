@@ -133,11 +133,28 @@ describe('PIXOO_HTML_ENABLED', () => {
     expect(instructions).not.toContain(TOOL);
   }, 30_000);
 
-  it('fails startup on a value that is not a boolean', async () => {
-    const server = startServer(await scratchDir(), { PIXOO_HTML_ENABLED: 'nope' });
-    const { code, stderr } = await server.exited;
-    expect(code).not.toBe(0);
-    expect(stderr).toContain('PIXOO_HTML_ENABLED');
+  it.each([
+    ['PIXOO_HTML_ENABLED', 'nope'],
+    ['PIXOO_SIZE', '17'],
+  ])(
+    'reports invalid %s through the startup banner before serving',
+    async (key, value) => {
+      const server = startServer(await scratchDir(), { [key]: value });
+      const { code, stderr } = await server.exited;
+      expect(code).toBe(1);
+      expect(stderr).toContain(key);
+      expect(stderr).toContain('Configuration error — server failed to start');
+    },
+    30_000,
+  );
+
+  it('uses the process flag over a conflicting .env value', async () => {
+    const { names, instructions } = await surface(
+      { PIXOO_HTML_ENABLED: 'OFF' },
+      'PIXOO_HTML_ENABLED=true\n',
+    );
+    expect(names).not.toContain(TOOL);
+    expect(instructions).not.toContain(TOOL);
   }, 30_000);
 
   it('is read from .env with the rest of the server config, PIXOO_IP included', async () => {

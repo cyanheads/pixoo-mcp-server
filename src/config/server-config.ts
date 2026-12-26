@@ -59,6 +59,16 @@ const ServerConfigSchema = z.object({
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
 
+const htmlGate = z.object({
+  pixooHtmlEnabled: ServerConfigSchema.shape.pixooHtmlEnabled.catch(false),
+});
+const htmlEnv = { pixooHtmlEnabled: 'PIXOO_HTML_ENABLED' };
+
+/** Gate registration before createApp. Its setup validates all settings before serving. */
+export function htmlRenderingEnabled(): boolean {
+  return parseEnvConfig(htmlGate, htmlEnv).pixooHtmlEnabled;
+}
+
 let _config: ServerConfig | undefined;
 
 export function getServerConfig(): ServerConfig {
@@ -70,7 +80,7 @@ export function getServerConfig(): ServerConfig {
     pixooServeHost: 'PIXOO_SERVE_HOST',
     pixooServePort: 'PIXOO_SERVE_PORT',
     pixooBrowserPath: 'PIXOO_BROWSER_PATH',
-    pixooHtmlEnabled: 'PIXOO_HTML_ENABLED',
+    ...htmlEnv,
   });
   return _config;
 }

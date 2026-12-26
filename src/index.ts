@@ -5,8 +5,7 @@
  */
 
 import { createApp, disabledTool } from '@cyanheads/mcp-ts-core';
-import { config } from '@cyanheads/mcp-ts-core/config';
-import { getServerConfig } from './config/server-config.js';
+import { getServerConfig, htmlRenderingEnabled } from './config/server-config.js';
 // Resources
 import { pixooDesignGuideResource } from './mcp-server/resources/definitions/pixoo-design-guide.resource.js';
 import { pixooDeviceStatusResource } from './mcp-server/resources/definitions/pixoo-device-status.resource.js';
@@ -24,17 +23,12 @@ import { pixooRenderHtml } from './mcp-server/tools/definitions/pixoo-render-htm
 import { getBrowserRenderer, initBrowserRenderer } from './services/browser/browser-renderer.js';
 import { initPixooService } from './services/pixoo/pixoo-service.js';
 
-/**
- * Under Node the framework, not the runtime, loads `.env`, on its first config read.
- * Reading it here guarantees that happens before the server config is parsed and
- * cached, so PIXOO_HTML_ENABLED and every other PIXOO_* value in `.env` apply.
- */
-void config.environment;
-const { pixooHtmlEnabled } = getServerConfig();
+const pixooHtmlEnabled = htmlRenderingEnabled();
 
 await createApp({
   name: 'pixoo-mcp-server',
   title: 'pixoo-mcp-server',
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
   tools: [
     pixooDisplayText,
     pixooComposeScene,
@@ -73,6 +67,7 @@ await createApp({
     'resources/templates/list': { ttlMs: 3_600_000, cacheScope: 'public' },
   },
   setup(core) {
+    getServerConfig();
     initPixooService(core.config, core.storage);
     initBrowserRenderer();
   },

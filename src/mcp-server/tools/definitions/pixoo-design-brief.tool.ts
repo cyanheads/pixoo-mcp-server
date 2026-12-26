@@ -3,7 +3,7 @@
  * @module mcp-server/tools/definitions/pixoo-design-brief.tool
  */
 
-import { tool, z } from '@cyanheads/mcp-ts-core';
+import { nextToolSuggestionsSchema, tool, z } from '@cyanheads/mcp-ts-core';
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { getServerConfig, type ServerConfig } from '@/config/server-config.js';
 import { DIM_BRIGHTNESS } from '@/mcp-server/tools/device-push.js';
@@ -174,23 +174,7 @@ pixoo_render_html lays out a page in a square viewport, one CSS pixel per LED (6
 - On a Pixoo-64 at brightness 100, channel levels 0–4 stay dark, and mid-levels render darker than on an sRGB monitor, shifting muted warm colors toward red (#D97757 reads red)`,
 };
 
-/**
- * A follow-up call with its arguments pre-filled — the `{ toolName, reason, args }`
- * shape other suggestion-emitting servers use, declared here until the framework
- * exports it (cyanheads/mcp-ts-core#478).
- */
-const NextToolSuggestionSchema = z
-  .object({
-    toolName: z.string().describe('Tool to call next.'),
-    reason: z.string().describe('Why this step is recommended given the current device state.'),
-    args: z
-      .object({})
-      .passthrough()
-      .describe('Pre-filled arguments for the call; {} when the tool needs none.'),
-  })
-  .describe('A recommended follow-up call with its arguments pre-filled.');
-
-type NextToolSuggestion = z.infer<typeof NextToolSuggestionSchema>;
+type NextToolSuggestion = z.infer<typeof nextToolSuggestionsSchema>[number];
 
 const HTML_RENDERER_STATES = ['available', 'disabled', 'no_browser'] as const;
 type HtmlRendererState = (typeof HTML_RENDERER_STATES)[number];
@@ -289,9 +273,9 @@ export const pixooDesignBrief = tool('pixoo_design_brief', {
       .describe(
         'Whether pixoo_render_html can render: available; disabled (PIXOO_HTML_ENABLED=false, so the tool is not listed); or no_browser (no browser found, so the tool fails browser_unavailable until one is installed).',
       ),
-    nextToolSuggestions: z
-      .array(NextToolSuggestionSchema)
-      .describe('Suggested next steps based on topic and device state.'),
+    nextToolSuggestions: nextToolSuggestionsSchema.describe(
+      'Suggested next steps based on topic and device state.',
+    ),
     availableThemes: z
       .array(z.string())
       .describe(

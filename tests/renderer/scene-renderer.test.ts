@@ -343,7 +343,7 @@ describe('renderElement — icon', () => {
     });
     const { canvas } = renderFrame(0, 1, '#000000', icons, emptyCache(), 64);
     expect(hashOf(canvas)).toMatchInlineSnapshot(
-      `"56d97794674ca03a2b143bf84bb3c0a64d6a4f89504a9e0a653e5036bbd9febb"`,
+      `"48cfb83e175f6b05527d5b2a47cfd1d2eecfe8a54c7068551abd63740c2ea9f9"`,
     );
   });
 
@@ -575,6 +575,65 @@ describe('renderElement — icon', () => {
         expect([...rowColumns]).toEqual([columns.join(',')]);
       },
     );
+
+    it.each([
+      ['arrow-up', [1, 3, 5, 7, 9, 1, 1, 1, 1, 1, 1, 1, 1]],
+      ['arrow-down', [1, 1, 1, 1, 1, 1, 1, 9, 7, 5, 3, 1, 1]],
+    ] as const)('keeps the 16px "%s" silhouette from row 2 through row 14', (name, widths) => {
+      const canvas = glyph(name);
+      expect(inkRows(canvas)).toEqual(Array.from({ length: 13 }, (_, i) => i + 2));
+      const spans = inkRows(canvas).map((y) => {
+        const row = Array.from({ length: 16 }, (_, x) => isInk(canvas, x, y));
+        return row.filter(Boolean).length;
+      });
+      expect(spans).toEqual(widths);
+    });
+
+    it.each([
+      [12, 12],
+      [16, 16],
+      [13, 13],
+      [15, 21],
+      [24, 18],
+      [32, 32],
+      [47, 40],
+    ])('centers each arrowhead and sun disk on the stroke pixels at %i×%i', (w, h) => {
+      const x = 4;
+      const y = 7;
+      const cx = x + Math.floor(w / 2);
+      const cy = y + Math.floor(h / 2);
+      for (const name of ['arrow-up', 'arrow-down', 'arrow-left', 'arrow-right', 'sun']) {
+        const canvas = new Canvas(64);
+        const element = { type: 'icon', name, x, y, w, h } as const;
+        renderElement(canvas, element, 0, 0, 1, emptyCache(), []);
+        const horizontal = name === 'arrow-left' || name === 'arrow-right';
+        const ink = inkPixels(canvas);
+        const ramp = new Canvas(64);
+        renderElement(ramp, { ...element, palette: 'ice' }, 0, 0, 1, emptyCache(), []);
+        expect(inkPixels(ramp), name).toEqual(ink);
+        const pixels = ink.map((key) => key.split(',').map(Number) as Pixel);
+        const hasFill = pixels.some(([u, v]) => u !== cx && v !== cy);
+        expect(hasFill, name).toBe(true);
+        for (const [u, v] of pixels) {
+          if (!horizontal) expect(isInk(canvas, 2 * cx - u, v), name).toBe(true);
+          if (horizontal || name === 'sun') expect(isInk(canvas, u, 2 * cy - v), name).toBe(true);
+        }
+      }
+    });
+
+    it.each([
+      [12, '.##.#####.##'],
+      [16, '.###.#######.###'],
+    ] as const)('keeps the %ipx sun disk separate from all four axial rays', (size, row) => {
+      const canvas = new Canvas(64);
+      const sun = { type: 'icon', name: 'sun', w: size, h: size } as const;
+      renderElement(canvas, sun, 0, 0, 1, emptyCache(), []);
+      const center = size / 2;
+      for (const [i, pixel] of [...row].entries()) {
+        expect(isInk(canvas, i, center)).toBe(pixel === '#');
+        expect(isInk(canvas, center, i)).toBe(pixel === '#');
+      }
+    });
 
     it.each(['arrow-up', 'arrow-down'])(
       '"%s" centers its head on the shaft: the glyph mirrors across the shaft column 8',

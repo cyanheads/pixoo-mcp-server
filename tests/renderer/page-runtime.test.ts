@@ -263,11 +263,37 @@ describe('pixoo page runtime', () => {
   });
 
   describe('icon', () => {
+    it.each([
+      ['arrow-up', 16, 1],
+      ['arrow-down', 16, 1],
+      ['arrow-right', 1, 16],
+      ['arrow-left', 1, 16],
+      ['sun', 0.5, 16.5],
+    ] as const)('keeps the clipped %s fill inside a narrow %i×%i placement', (name, w, h) => {
+      const pixoo = loadRuntime();
+      const { ctx, rects } = recordingContext();
+      const x = w > 1 ? -2 : 6;
+      const y = h > 1 ? -2 : 6;
+      pixoo.icon(ctx, name, x, y, { w, h, palette: 'ice' });
+      expect(rects.length).toBeGreaterThan(1);
+      for (const pixel of rects) {
+        expect(pixel.x).toBeGreaterThanOrEqual(Math.max(0, x));
+        expect(pixel.x).toBeLessThan(x + w);
+        expect(pixel.y).toBeGreaterThanOrEqual(Math.max(0, y));
+        expect(pixel.y).toBeLessThan(y + h);
+      }
+    });
+
     it.each<[string, SceneElement & { type: 'icon' }]>([
       ['color', { type: 'icon', name: 'check-circle', x: 50, y: 2, color: 'green' }],
       ['palette', { type: 'icon', name: 'check-circle', x: 50, y: 2, palette: 'ember' }],
       ['palette, 16px', { type: 'icon', name: 'heart', x: 4, y: 40, w: 16, h: 16, palette: 'ice' }],
       ['defaults (12px, white, 0,0)', { type: 'icon', name: 'sun' }],
+      ['clipped disk', { type: 'icon', name: 'sun', x: -7, y: 54, w: 16, h: 16, palette: 'ice' }],
+      ['vertical head', { type: 'icon', name: 'arrow-up', x: 3, y: 4 }],
+      ['vertical ramp', { type: 'icon', name: 'arrow-down', x: 3, y: 4, palette: 'fire' }],
+      ['horizontal head', { type: 'icon', name: 'arrow-left', w: 16, h: 16 }],
+      ['horizontal ramp', { type: 'icon', name: 'arrow-right', w: 16, h: 16, palette: 'ice' }],
       [
         'semantic placement',
         { type: 'icon', name: 'heart', x: 'center', y: 'bottom', color: 'red' },

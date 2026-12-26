@@ -152,6 +152,37 @@ describe('pixooComposeScene', () => {
     expect(result).not.toHaveProperty('previewData');
   });
 
+  it('centers the default arrow on its shaft in the PNG preview', async () => {
+    const result = await runToolContract(pixooComposeScene, {
+      push: false,
+      background: '#000000',
+      elements: [{ type: 'icon', name: 'arrow-up', x: 0, y: 0 }],
+    });
+    expect(result.structuredContent).toMatchObject({
+      pushed: false,
+      layout: [{ type: 'icon', box: { x: 0, y: 0, w: 12, h: 12 }, fits: true }],
+    });
+    expect(resultText(result)).toContain('icon @ (0,0) 12×12 fits:true');
+    const preview = result.content.find((block) => block.type === 'image');
+    expect(preview?.mimeType).toBe('image/png');
+    const pixels = await sharp(Buffer.from(preview!.data, 'base64'))
+      .resize(64, 64, { kernel: 'nearest' })
+      .greyscale()
+      .raw()
+      .toBuffer();
+    const rows = Array.from({ length: 5 }, (_, i) => {
+      const start = (i + 1) * 64;
+      return Array.from(pixels.subarray(start, start + 12), (p) => (p ? '#' : '.')).join('');
+    });
+    expect(rows).toEqual([
+      '......#.....',
+      '.....###....',
+      '....#####...',
+      '...#######..',
+      '......#.....',
+    ]);
+  });
+
   it('layout entry has required fields (element, type, box, fits, action)', async () => {
     const ctx = createMockContext({ errors: pixooComposeScene.errors });
     const input = pixooComposeScene.input.parse({

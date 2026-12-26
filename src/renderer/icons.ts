@@ -6,9 +6,12 @@
 /**
  * An icon's SVG path data, split by how each part draws. `fill` subpaths rasterize with the
  * even-odd rule; `stroke` subpaths draw as 1-pixel lines along their segments — the parts
- * designed as outlines, since a line has no area for a fill to cover.
+ * designed as outlines, since a line has no area for a fill to cover. With a `fillBox`,
+ * the fill path spans its own box, aligned to the stroke pixels by `drawPlacedIcon`.
  */
-export type IconPaths = { fill: string; stroke?: string } | { fill?: undefined; stroke: string };
+export type IconPaths =
+  | { fill: string; stroke?: string; fillBox?: 'disk' | 'up' | 'down' | 'left' | 'right' }
+  | { fill?: undefined; stroke: string; fillBox?: never };
 
 /** A single icon entry. */
 export type IconEntry = IconPaths & {
@@ -27,9 +30,10 @@ export const ICONS: Record<string, IconEntry> = {
   sun: {
     name: 'sun',
     category: 'weather',
-    fill: 'M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+    fillBox: 'disk',
+    fill: 'M8 0a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',
     stroke:
-      'M8 1v2M8 13v2M3.22 3.22l1.41 1.41M11.37 11.37l1.41 1.41M1 8h2M13 8h2M3.22 12.78l1.41-1.41M11.37 4.63l1.41-1.41',
+      'M8 1V2.5M8 13.5V15M1 8H2.5M13.5 8H15M2.5 2.5L4 4M13.5 13.5L12 12M2.5 13.5L4 12M13.5 2.5L12 4',
     viewBox: '0 0 16 16',
   },
   cloud: {
@@ -64,37 +68,35 @@ export const ICONS: Record<string, IconEntry> = {
     viewBox: '0 0 16 16',
   },
   // --- arrows: a filled head on a stroked shaft ---
-  /**
-   * A fill lights each pixel whose center lies inside it; a center exactly on an edge counts
-   * only on the shape's left edge. The head edges of up, down, and right land on pixel centers
-   * at every multiple of 8 px, so those heads sit 0.01 right of the grid and the ties resolve
-   * toward the shaft: the up and down heads center on its column, the right head runs into its tip.
-   */
   'arrow-up': {
     name: 'arrow-up',
     category: 'arrows',
-    fill: 'M3.01 7l5-5 5 5',
+    fillBox: 'up',
+    fill: 'M0 16L8 0L16 16',
     stroke: 'M8 2L8 14',
     viewBox: '0 0 16 16',
   },
   'arrow-down': {
     name: 'arrow-down',
     category: 'arrows',
-    fill: 'M3.01 9l5 5 5-5',
+    fillBox: 'down',
+    fill: 'M0 0L8 16L16 0',
     stroke: 'M8 14L8 2',
     viewBox: '0 0 16 16',
   },
   'arrow-left': {
     name: 'arrow-left',
     category: 'arrows',
-    fill: 'M7 3L2 8l5 5',
+    fillBox: 'left',
+    fill: 'M16 0L0 8L16 16',
     stroke: 'M2 8L14 8',
     viewBox: '0 0 16 16',
   },
   'arrow-right': {
     name: 'arrow-right',
     category: 'arrows',
-    fill: 'M9.01 3L14.01 8l-5 5',
+    fillBox: 'right',
+    fill: 'M0 0L16 8L0 16',
     stroke: 'M14 8L2 8',
     viewBox: '0 0 16 16',
   },

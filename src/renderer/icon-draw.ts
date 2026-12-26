@@ -51,7 +51,7 @@ export function drawPlacedIcon(
   const rgb: RGB = color ? resolveColor(color) : [255, 255, 255];
   const vbParts = viewBox.split(/\s+/).map(Number);
   const svgViewBox: [number, number] = [vbParts[2] ?? 16, vbParts[3] ?? 16];
-  const targetRect: [number, number, number, number] = [px, py, w, h];
+  const targetRect: Rect = [px, py, w, h];
   if (palette) {
     renderIconRamp(canvas, paths, svgViewBox, targetRect, palette);
   } else {
@@ -60,17 +60,51 @@ export function drawPlacedIcon(
   return { x: px, y: py, w, h };
 }
 
+type Rect = [number, number, number, number];
+
+/**
+ * Strokes floor their coordinates. Center each fill on the resulting pixel, keeping
+ * the sun's radius of 3 and the arrowheads' half-span and depth of 5 in a 16-unit box.
+ * An odd span and whole-pixel depth keep both sloping edges off pixel centers, where
+ * the SVG scanline's inclusive left and exclusive right would break symmetry.
+ */
+function alignedBox(shape: NonNullable<IconPaths['fillBox']> | 'rays', [x, y, w, h]: Rect): Rect {
+  const cx = Math.floor(x + w / 2);
+  const cy = Math.floor(y + h / 2);
+  if (shape === 'disk' || shape === 'rays') {
+    // Opposing rays get the same number of pixels on each side of the disk.
+    const rx = Math.floor(shape === 'disk' ? (3 * w) / 16 : Math.max(0, w - 1) / 2);
+    const ry = Math.floor(shape === 'disk' ? (3 * h) / 16 : Math.max(0, h - 1) / 2);
+    return [cx - rx, cy - ry, 2 * rx + 1, 2 * ry + 1];
+  }
+
+  const vertical = shape === 'up' || shape === 'down';
+  const radius = Math.ceil((5 * (vertical ? w : h)) / 16) - 1;
+  const depth = Math.max(1, Math.round((5 * (vertical ? h : w)) / 16));
+  if (vertical) {
+    const top = shape === 'up' ? Math.floor(y + h / 8) : Math.ceil(y + (7 * h) / 8) - depth;
+    return [cx - radius, top, 2 * radius + 1, depth];
+  }
+  // Include the shaft's last column so the right head runs all the way into its tip.
+  const left = shape === 'left' ? Math.floor(x + w / 8) : Math.floor(x + (7 * w) / 8) + 1 - depth;
+  return [left, cy - radius, depth, 2 * radius + 1];
+}
+
 /** Draw an icon's filled parts, then its stroked parts, in one color. */
 function drawIconPaths(
   canvas: Canvas,
   paths: IconPaths,
   color: RGB,
   svgViewBox: [number, number],
-  targetRect: [number, number, number, number],
+  targetRect: Rect,
 ): void {
-  if (paths.fill) renderSvgPath(canvas, paths.fill, color, svgViewBox, targetRect);
+  if (paths.fill) {
+    const box = paths.fillBox ? alignedBox(paths.fillBox, targetRect) : targetRect;
+    renderSvgPath(canvas, paths.fill, color, svgViewBox, box);
+  }
   if (paths.stroke) {
-    renderSvgPath(canvas, paths.stroke, color, svgViewBox, targetRect, { mode: 'stroke' });
+    const box = paths.fillBox === 'disk' ? alignedBox('rays', targetRect) : targetRect;
+    renderSvgPath(canvas, paths.stroke, color, svgViewBox, box, { mode: 'stroke' });
   }
 }
 
@@ -84,7 +118,7 @@ function renderIconRamp(
   canvas: Canvas,
   paths: IconPaths,
   svgViewBox: [number, number],
-  targetRect: [number, number, number, number],
+  targetRect: Rect,
   stop: GradientStop,
 ): void {
   const mask = new Canvas(canvas.width);

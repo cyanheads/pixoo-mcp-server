@@ -52,10 +52,7 @@ const CHANNEL_ENUM_TO_NAME: Record<number, string> = {
 
 /** Error-contract reasons a failed device call maps to. */
 export type DeviceFailureReason =
-  | 'device_unreachable'
-  | 'device_http_error'
-  | 'device_rejected'
-  | 'device_invalid_response';
+  'device_unreachable' | 'device_http_error' | 'device_rejected' | 'device_invalid_response';
 
 /** HTTP statuses a later attempt can clear — the device busy, rate-limited, or restarting. */
 const TRANSIENT_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504]);

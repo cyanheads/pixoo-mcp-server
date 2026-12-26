@@ -4,7 +4,8 @@
  */
 
 import { readFile, rm } from 'node:fs/promises';
-import { type AddressInfo, createServer, Server, connect as tcpConnect } from 'node:net';
+import { Server } from 'node:http';
+import { type AddressInfo, createServer, connect as tcpConnect } from 'node:net';
 import * as path from 'node:path';
 import { JsonRpcErrorCode, type McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';

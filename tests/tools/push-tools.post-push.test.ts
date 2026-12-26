@@ -6,7 +6,8 @@
  */
 
 import * as fs from 'node:fs/promises';
-import { createServer, Server } from 'node:net';
+import { Server } from 'node:http';
+import { createServer } from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { z } from '@cyanheads/mcp-ts-core';
@@ -157,7 +158,11 @@ const TOOLS: PushTool[] = [
     name: 'pixoo_render_html',
     errors: pixooRenderHtml.errors,
     animated: { frames: 3 },
-    long: { frames: 50 },
+    // Quantize the fake's 4096-color gradient once, then track the remaining frames by color.
+    long: {
+      frames: 50,
+      html: '<script>window.render = (_, i) => { if (i) globalThis.fill = [i, 2, 3]; };</script>',
+    },
     run: (extra = {}, context) =>
       runToolContract(
         pixooRenderHtml,
@@ -602,6 +607,13 @@ describe.each(TOOLS.filter((tool) => tool.long))(
       expect(listen.mock.calls[0]?.[1]).toBe('127.0.0.1');
       const [downloaded] = await Promise.all(client.downloads);
       expect(await gifShape(downloaded!)).toEqual(PANEL_GIF);
+      if (tool.name === 'pixoo_render_html') {
+        const rgb = await sharp(downloaded!, { animated: true }).removeAlpha().raw().toBuffer();
+        for (let i = 1; i < PANEL_GIF.frames; i++) {
+          const offset = i * PANEL_GIF.width * PANEL_GIF.height * 3;
+          expect([...rgb.subarray(offset, offset + 3)]).toEqual([i, 2, 3]);
+        }
+      }
 
       const sc = result.structuredContent as Success & { frames: number };
       const expected = framePush.structuredContent as Success;

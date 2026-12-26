@@ -7,8 +7,14 @@
  * @module tests/browser/pipe-transport.test
  */
 
-import { type ChildProcessWithoutNullStreams, execFile, spawn } from 'node:child_process';
+import {
+  type ChildProcessWithoutNullStreams,
+  execFile,
+  spawn,
+  spawnSync,
+} from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { type AddressInfo, createServer } from 'node:net';
 import * as path from 'node:path';
@@ -21,6 +27,23 @@ import { BrowserWrapper, isRunning, type Survivor } from './helpers/browser-unde
 
 const CHILD = fileURLToPath(new URL('./helpers/pipe-child.mjs', import.meta.url));
 const PROJECT_ROOT = fileURLToPath(new URL('../..', import.meta.url));
+
+/** Bun prepends a shim named node to PATH when it runs Vitest. */
+function findNode(): string {
+  for (const dir of new Set(process.env['PATH']?.split(path.delimiter))) {
+    if (!path.isAbsolute(dir)) continue;
+    const bin = path.join(dir, 'node');
+    if (!existsSync(bin)) continue;
+    const probe = spawnSync(bin, ['-p', 'process.versions.bun ?? process.release.name'], {
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    if (probe.status === 0 && probe.stdout.trim() === 'node') return bin;
+  }
+  throw new Error('The browser suite requires Node.js 24 or later on PATH.');
+}
+
+const node = findNode();
 
 /** The line `pipe-child.mjs` prints once its page answered. */
 interface Ready {
@@ -59,10 +82,14 @@ afterAll(async () => {
 async function startChild(runtime: 'bun' | 'node'): Promise<Child> {
   const profile = await mkdtemp(path.join(wrapper.dir, 'profile-'));
   const args = [...LAUNCH_FLAGS, `--user-data-dir=${profile}`];
-  const child = spawn(runtime, [CHILD, wrapper.executablePath, JSON.stringify(args)], {
-    cwd: PROJECT_ROOT,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
+  const child = spawn(
+    runtime === 'node' ? node : runtime,
+    [CHILD, wrapper.executablePath, JSON.stringify(args)],
+    {
+      cwd: PROJECT_ROOT,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    },
+  );
   children.push(child);
   let stderr = '';
   child.stderr.setEncoding('utf8').on('data', (text: string) => {
@@ -127,6 +154,7 @@ describe.each(['bun', 'node'] as const)('CDP pipe with a %s parent', (runtime) =
   it('leaves no browser process when the parent is killed with SIGKILL', async () => {
     const child = await startChild(runtime);
     const ready = (await child.next()) as Ready;
+    expect(ready.runtime).toBe(runtime);
     const helpers = await wrapper.survivors();
     expect(helpers.map((s) => s.pid)).toContain(ready.browserPid);
     expect(helpers.length).toBeGreaterThan(1);

@@ -1066,8 +1066,10 @@ describe('lifecycle', () => {
     await chmod(locked, 0o500);
     try {
       await expect(renderer.close()).rejects.toMatchObject({
-        code: expect.stringMatching(/^(EACCES|EPERM)$/),
+        // Bun reports the nonempty parent, Node reports the denied unlink.
+        code: process.versions.bun ? 'ENOTEMPTY' : expect.stringMatching(/^(EACCES|EPERM)$/),
       });
+      expect(await exists(path.join(locked, 'entry'))).toBe(true);
     } finally {
       await chmod(locked, 0o700);
     }

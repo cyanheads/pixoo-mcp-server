@@ -9,7 +9,17 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { parseConfig } from '@cyanheads/mcp-ts-core/config';
 import { afterAll } from 'vitest';
+
+/**
+ * Complete the framework's one-time .env load before clearing device settings.
+ * Otherwise the first no-device test can reload the real display's address.
+ */
+parseConfig();
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith('PIXOO_')) delete process.env[key];
+}
 
 const previous = process.env['TMPDIR'];
 const dir = mkdtempSync(path.join(os.tmpdir(), 'pixoo-test-file-'));

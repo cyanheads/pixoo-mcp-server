@@ -10,7 +10,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { JsonRpcErrorCode, type McpError } from '@cyanheads/mcp-ts-core/errors';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BROWSER_UNAVAILABLE_RECOVERY,
   discoverBrowser,
@@ -18,6 +18,12 @@ import {
 
 let root: string;
 let cache: string;
+
+// Bun caches homedir() at process start, so changing HOME cannot isolate discovery.
+vi.mock(import('node:os'), async (original) => ({
+  ...(await original()),
+  homedir: () => root,
+}));
 
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'pixoo-discovery-'));
@@ -177,15 +183,9 @@ describe('discoverBrowser', () => {
     });
 
     it("defaults to ~/.cache/puppeteer under the user's home directory", async () => {
-      const home = process.env['HOME'];
-      process.env['HOME'] = root;
-      try {
-        cache = path.join(root, '.cache', 'puppeteer');
-        const file = await install('mac_arm-154.0.8037.57', 'chrome-headless-shell-mac-arm64');
-        await expect(discoverBrowser(macArm)).resolves.toBe(file);
-      } finally {
-        process.env['HOME'] = home;
-      }
+      cache = path.join(root, '.cache', 'puppeteer');
+      const file = await install('mac_arm-154.0.8037.57', 'chrome-headless-shell-mac-arm64');
+      await expect(discoverBrowser(macArm)).resolves.toBe(file);
     });
 
     it('fails browser_unavailable naming the cache when it holds no build for the host', async () => {

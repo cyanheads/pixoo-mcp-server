@@ -24,6 +24,7 @@ import {
   measureText,
   resolveColor,
 } from '@cyanheads/pixoo-toolkit';
+import sharp from 'sharp';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetServerConfig } from '@/config/server-config.js';
 import { pixooComposeScene } from '@/mcp-server/tools/definitions/pixoo-compose-scene.tool.js';
@@ -373,7 +374,7 @@ describe('pixooDisplayText', () => {
   });
 
   describe('static output is pinned byte for byte', () => {
-    /** Render with the push stubbed; hash the preview PNG and the frame handed to the device. */
+    /** Pin the decoded RGB bytes. Bun and Node compress the same PNG pixels differently. */
     async function renderHashes(input: DisplayInput) {
       const { getPixooService } = await import('@/services/pixoo/pixoo-service.js');
       const pushed: Canvas[] = [];
@@ -386,11 +387,20 @@ describe('pixooDisplayText', () => {
         pixooDisplayText.input.parse({ ...input, push: true }),
         ctx,
       );
-      const [preview] = getContentBlocks(ctx) as Array<{ data: string }>;
+      const [preview] = getContentBlocks(ctx);
+      expect(preview).toMatchObject({ type: 'image', mimeType: 'image/png' });
+      if (preview?.type !== 'image') throw new Error('Missing preview');
+      const png = sharp(Buffer.from(preview.data, 'base64'));
+      expect(await png.metadata()).toMatchObject({
+        format: 'png',
+        width: 512,
+        height: 512,
+        channels: 3,
+      });
       expect(pushed).toHaveLength(1);
       return {
         layout: result.layout.map((e) => `${e.action} ${e.font} @${e.box.x},${e.box.y}`),
-        preview: sha256(preview!.data),
+        preview: sha256(await png.raw().toBuffer()),
         pushed: sha256(Buffer.from(pushed[0]!.buffer)),
       };
     }
@@ -401,7 +411,7 @@ describe('pixooDisplayText', () => {
           "layout": [
             "none standard @19,28",
           ],
-          "preview": "9a6bd3a457bf7750eb4d884adc264f81e262bbdbf6b16e85d7d733ae22b32a31",
+          "preview": "fd08fcc22fbb3739e939763e001d93d2325068aae34987d8d5766afdfd35d759",
           "pushed": "cc20b0a20b4f4fa3d5e6be0b00935720268c526f72472582027ae57fd5cc47bc",
         }
       `);
@@ -415,7 +425,7 @@ describe('pixooDisplayText', () => {
           "layout": [
             "shrunk-to-compact compact @9,29",
           ],
-          "preview": "040c1742a9d03d6a4f1bf1e9d1425c5cce987e17c55f3c67b06ce52bc7ea1b61",
+          "preview": "b271ff1aed94adcf36f70b9125edf4b7e82577d723db3f03c3e24909897a9894",
           "pushed": "478ca10e40cf4e5efe2220ee96c54f3b6cd77ca64262893d0603ead2f1bf23bc",
         }
       `);
@@ -429,7 +439,7 @@ describe('pixooDisplayText', () => {
           "layout": [
             "none standard @0,28",
           ],
-          "preview": "76492a3db134d31773ffb9aa7505cbe9f04c5fe49dea20b409e2448747f596b1",
+          "preview": "e77f19ae034ddff9b1cc8bb06851109c54904470454d7cc3babb19d4f16df634",
           "pushed": "a1cf08cbdc1aeea89ec2493c94943f0819cfcdcc1148dc82615d3548ccc449e5",
         }
       `);
@@ -444,7 +454,7 @@ describe('pixooDisplayText', () => {
             "none standard @26,24",
             "none standard @14,32",
           ],
-          "preview": "a7920a926f06a86cf546d59d61f43ec8d3c9fbdcc3b313c0763e264a27ecf8a1",
+          "preview": "506f893987c935f2e4afb3226a1c2f6c3002957c72e3270060171b875a437fd3",
           "pushed": "2f0a03652fabeb9e0579aaef6275273a669e5ef3f847ea497f678cc809da0e43",
         }
       `);
@@ -465,7 +475,7 @@ describe('pixooDisplayText', () => {
             "none compact @0,52",
             "none compact @0,58",
           ],
-          "preview": "27010058b6d660747984084eb7cf0b5c396e0cae18fa491df3b10687b41797e1",
+          "preview": "0299a6504c1c12b93f16e3ea0c8f571144f6fed6cd52296315d8c96de87c3be8",
           "pushed": "653237422df360bfa0b3d52b34d5dafa78af3190dcfae690a345757fe7581133",
         }
       `);
@@ -484,7 +494,7 @@ describe('pixooDisplayText', () => {
             "none standard @3,4",
             "none standard @3,19",
           ],
-          "preview": "c00ee10624ba943b8a74b7b53b64e77505f63b1fb172d4ec26f5998a2615c15a",
+          "preview": "d369d59e7a34005efdd847a1ad01bd2c14622be160ea9540fee48d80c63ff4de",
           "pushed": "d46ac674af20f4a498e93aa59f1456ab68cf87305cf5694f8dda34c5714147df",
         }
       `);
@@ -502,7 +512,7 @@ describe('pixooDisplayText', () => {
           "layout": [
             "none numerals @3,23",
           ],
-          "preview": "b514f4ceffa38ef664a473448454724269d59e2f6ff45a2e220b7055eb4324e8",
+          "preview": "ea069b1655965455f02d8e30c2166d4c1a2882f4f466d2e95d8dad578a8127d5",
           "pushed": "3c479396b15b17c92c8779fe9bedd7e119032eae9c1e95a448c95f7385259952",
         }
       `);

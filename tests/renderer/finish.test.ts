@@ -8,11 +8,11 @@ import { createHash } from 'node:crypto';
 import { Canvas, quantize, type RGB } from '@cyanheads/pixoo-toolkit';
 import { describe, expect, it } from 'vitest';
 import { type Finish, finishFrame, finishFrames } from '@/renderer/finish.js';
-import { hashOf, inkColors } from '../helpers/canvas-ink.js';
+import { hashOf } from '../helpers/canvas-ink.js';
 
 const DITHERS = ['none', 'bayer4', 'floyd-steinberg'] as const;
 const PALETTE = ['#000000', '#ffffff', '#ff8800'];
-const PALETTE_RGB = ['0,0,0', '255,255,255', '255,136,0'];
+const PALETTE_RGB = [0x000000, 0xffffff, 0xff8800];
 
 /** HSV hue (0–360) at full saturation and value, as RGB. */
 function hue(degrees: number): RGB {
@@ -51,7 +51,11 @@ function panelFrame(size: number, shift: number): Canvas {
     const [r, g, b] = hue(shift + (x * 360) / size);
     for (let y = 0; y < size - 4; y++) {
       const v = 1 - y / size;
-      canvas.setPixel(x, y, [Math.round(r * v), Math.round(g * v), Math.round(b * v)]);
+      const offset = (y * size + x) * 4;
+      canvas.buffer[offset] = Math.round(r * v);
+      canvas.buffer[offset + 1] = Math.round(g * v);
+      canvas.buffer[offset + 2] = Math.round(b * v);
+      canvas.buffer[offset + 3] = 255;
     }
   }
   return canvas;
@@ -68,9 +72,17 @@ function digestOf(frames: readonly Canvas[]): string {
   return hash.digest('hex');
 }
 
-/** Distinct RGB of every pixel with a non-zero alpha across `frames`, as `r,g,b`. */
-const opaqueColors = (...frames: Canvas[]) =>
-  new Set(frames.flatMap((frame) => inkColors(frame).map((rgb) => rgb.join(','))));
+/** Count every visible RGB value without allocating a tuple and string per pixel. */
+function opaqueColors(...frames: Canvas[]) {
+  const colors = new Set<number>();
+  for (const { buffer } of frames) {
+    for (let i = 0; i < buffer.length; i += 4) {
+      if (buffer[i + 3] !== 0)
+        colors.add((buffer[i]! << 16) | (buffer[i + 1]! << 8) | buffer[i + 2]!);
+    }
+  }
+  return colors;
+}
 
 /** Indices of every alpha-0 pixel. */
 function transparentPixels(canvas: Canvas): number[] {
@@ -103,7 +115,7 @@ describe('finishFrame', () => {
 
   it('named colors resolve in a palette', () => {
     const out = finishFrame(rampFrame(0), { palette: ['black', 'white'], dither: 'none' });
-    expect([...opaqueColors(out)].sort()).toEqual(['0,0,0', '255,255,255']);
+    expect(opaqueColors(out)).toEqual(new Set([0x000000, 0xffffff]));
   });
 
   it('an unresolvable palette entry throws the toolkit color error', () => {

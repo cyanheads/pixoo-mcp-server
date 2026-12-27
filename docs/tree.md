@@ -1,6 +1,6 @@
 # pixoo-mcp-server - Directory Structure
 
-Generated on: 2026-12-27 15:18:56
+Generated on: 2026-12-27 16:06:37
 
 ```text
 pixoo-mcp-server/
@@ -31,6 +31,7 @@ pixoo-mcp-server/
 │   ├── 1.3.x/
 │   ├── 1.4.x/
 │   ├── 1.5.x/
+│   ├── 1.6.x/
 │   └── template.md
 ├── docs/
 │   └── design.md

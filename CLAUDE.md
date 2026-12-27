@@ -1,7 +1,7 @@
 # Developer Protocol
 
 **Server:** pixoo-mcp-server
-**Version:** 1.5.2
+**Version:** 1.6.0
 **Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
 **Engines:** Bun ≥1.5.0, Node ≥24.0.0
 **MCP SDK:** `@modelcontextprotocol/server` ^2.6.0 (protocol revision 2026-07-28 alongside the 2025 era)

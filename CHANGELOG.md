@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [1.6.0](changelog/1.6.x/1.6.0.md) — 2026-12-27 · ⚠️ Breaking
+
+Find Divoom clock faces without a panel, run the panel’s built-in tools and play animated images in scenes.
+
 ## [1.5.2](changelog/1.5.x/1.5.2.md) — 2026-12-25
 
 Arrowheads and the sun disk line up with their strokes at 12 and 16 px. Animated WebPs play upright, and device GIFs preserve up to 256 colors per frame.

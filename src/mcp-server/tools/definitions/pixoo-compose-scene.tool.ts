@@ -11,9 +11,11 @@ import { Canvas, NAMED_COLORS, type PixooSize, savePng } from '@cyanheads/pixoo-
 import { getServerConfig } from '@/config/server-config.js';
 import { ImageSourceSchema, SpritePathSchema } from '@/mcp-server/tools/asset-source-schema.js';
 import { pushKeepingPreview, visibilityNotice } from '@/mcp-server/tools/device-push.js';
+import { formatDeviceState, pushDeviceStateSchema } from '@/mcp-server/tools/device-state.js';
 import { FinishSchema } from '@/mcp-server/tools/finish-schema.js';
 import { ICONS } from '@/renderer/icons.js';
-import { drawsOnFrame, numericValue } from '@/renderer/keyframes.js';
+import { numericValue } from '@/renderer/keyframes.js';
+import { MAX_FRAMES } from '@/renderer/load-frames.js';
 import {
   autoSavePreview,
   buildContactSheet,
@@ -31,6 +33,7 @@ import {
   fallbackGlyphNotice,
   missingGlyphs,
 } from '@/renderer/text-engine.js';
+import { validateIcon } from '@/renderer/validate-icons.js';
 import {
   type DeviceStateSnapshot,
   getPixooService,
@@ -68,13 +71,28 @@ const EffectSchema = z
     period: z
       .number()
       .optional()
-      .describe('Effect period in frames. Defaults to total scene frame count.'),
+      .describe(
+        'Cycle length in frames. Defaults to the scene frame count. Set at least 2 for blink and a positive value for float, drift, pulse or twinkle. Ignored by scroll-left, scroll-right, fade-in and fade-out.',
+      ),
     phase: z
       .number()
       .optional()
       .describe(
-        'Phase offset 0–1 to stagger this element relative to others (0.5 = half-cycle offset).',
+        'Phase offset 0–1 to stagger this element relative to others (0.5 = half-cycle offset). Ignored by scroll-left, scroll-right, fade-in and fade-out.',
       ),
+  })
+  .superRefine(({ name, period }, ctx) => {
+    if (period === undefined || name.startsWith('scroll-') || name.startsWith('fade-')) return;
+    if (name === 'blink' ? period < 2 : period <= 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['period'],
+        message:
+          name === 'blink'
+            ? 'Set blink period to at least 2 frames.'
+            : `Set ${name} period to a value greater than 0.`,
+      });
+    }
   })
   .describe('Named animation effect preset.');
 
@@ -228,9 +246,22 @@ const TextElementSchema = z
 
 const IconElementSchema = z.strictObject({
   type: z.literal('icon').describe('Icon element type.'),
-  name: z.string().optional().describe('Built-in icon name (see pixoo://reference/icons).'),
-  d: z.string().optional().describe('Custom SVG path d attribute.'),
-  viewBox: z.string().optional().describe('SVG viewBox string (default: "0 0 16 16").'),
+  name: z
+    .string()
+    .optional()
+    .describe(
+      'Built-in icon name (see pixoo://reference/icons). Supply exactly one of name and d.',
+    ),
+  d: z
+    .string()
+    .optional()
+    .describe('Custom filled SVG path d attribute instead of a built-in name.'),
+  viewBox: z
+    .string()
+    .optional()
+    .describe(
+      'Custom path coordinates: minX minY width height, separated by spaces or commas. Width and height must be positive. Defaults to "0 0 16 16".',
+    ),
   x: XPosSchema.optional().describe('X position.'),
   y: YPosSchema.optional().describe('Y position.'),
   w: z.number().int().min(1).max(256).optional().describe('Render width in pixels (default: 12).'),
@@ -353,32 +384,82 @@ const ProgressElementSchema = z.strictObject({
     .optional()
     .describe('Named palette for gradient fill.'),
   trackColor: z.string().optional().describe('Background track color.'),
-  label: z.string().optional().describe('Optional label rendered on the bar.'),
+  label: z
+    .string()
+    .optional()
+    .describe(
+      'Label centered in the 3×5 font. It can extend beyond the bar and is included in the layout box.',
+    ),
   ...ColorlessElementProps,
 });
 
-const SparklineElementSchema = z.strictObject({
-  type: z.literal('sparkline').describe('Sparkline chart widget type.'),
-  x: z.number().int().describe('X coordinate.'),
-  y: z.number().int().describe('Y coordinate.'),
-  w: z.number().int().min(2).describe('Width in pixels.'),
-  h: z.number().int().min(2).describe('Height in pixels.'),
-  data: z.array(z.number()).min(2).describe('Data points for the chart.'),
-  color: z.string().optional().describe('Line or bar color.'),
-  kind: z.enum(['line', 'bar']).optional().describe('Chart style (default: line).'),
-  ...ColoredElementProps,
-});
+const SparklineElementSchema = z
+  .strictObject({
+    type: z.literal('sparkline').describe('Sparkline chart widget type.'),
+    x: z.number().int().describe('X coordinate.'),
+    y: z.number().int().describe('Y coordinate.'),
+    w: z.number().int().min(2).describe('Width in pixels.'),
+    h: z.number().int().min(2).describe('Height in pixels.'),
+    data: z
+      .array(z.number())
+      .min(2)
+      .describe(
+        'Data points scaled to their own range unless min or max is set. Out-of-range values draw at the nearest edge.',
+      ),
+    min: z
+      .number()
+      .optional()
+      .describe('Lower edge of the chart, defaulting to the smallest value.'),
+    max: z
+      .number()
+      .optional()
+      .describe(
+        'Upper edge of the chart, defaulting to the largest value. Must exceed an explicit min.',
+      ),
+    color: z.string().optional().describe('Line or bar color.'),
+    kind: z.enum(['line', 'bar']).optional().describe('Chart style (default: line).'),
+    ...ColoredElementProps,
+  })
+  .refine(({ min, max }) => min === undefined || max === undefined || min < max, {
+    path: ['max'],
+    error: 'Set max greater than min, or omit one bound to scale from the data.',
+  });
 
-const BitmapElementSchema = z.strictObject({
-  type: z.literal('bitmap').describe('Bitmap element using palette indices.'),
-  x: z.number().int().describe('X coordinate.'),
-  y: z.number().int().describe('Y coordinate.'),
-  rows: z
-    .array(z.string())
-    .describe('Row strings of hex palette indices (0-F, space = transparent).'),
-  palette: z.array(z.string()).describe('Color palette: array of hex colors indexed 0-F.'),
-  ...ColorlessElementProps,
-});
+const BitmapElementSchema = z
+  .strictObject({
+    type: z.literal('bitmap').describe('Bitmap element using palette indices.'),
+    x: z.number().int().describe('X coordinate.'),
+    y: z.number().int().describe('Y coordinate.'),
+    rows: z
+      .array(z.string())
+      .describe(
+        'Row strings of hex palette indices (0–F, either case). A space or "." is transparent.',
+      ),
+    palette: z
+      .array(z.string())
+      .describe('Colors indexed by hex digit. Only the first 16 entries are addressable.'),
+    ...ColorlessElementProps,
+  })
+  .superRefine(({ rows, palette }, ctx) => {
+    for (const [row, text] of rows.entries()) {
+      for (const [column, char] of Array.from(text).entries()) {
+        if (char === ' ' || char === '.' || Number.parseInt(char, 16) < palette.length) continue;
+        const last = Math.min(15, palette.length - 1)
+          .toString(16)
+          .toUpperCase();
+        const recovery =
+          palette.length === 0
+            ? 'An empty palette accepts only transparent cells.'
+            : `Use ${last === '0' ? '0' : `0–${last}`} for this ${palette.length}-color palette.`;
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rows', row],
+          message: `At column ${column}, ${JSON.stringify(char)} is not a palette index. ${recovery} Use a space or "." for transparent.`,
+        });
+        return;
+      }
+    }
+  });
 
 const PixelsElementSchema = z.strictObject({
   type: z.literal('pixels').describe('Sparse pixel dots element.'),
@@ -399,7 +480,7 @@ const PixelsElementSchema = z.strictObject({
 const ImageElementSchema = z.strictObject({
   type: z.literal('image').describe('Image element (absolute local path or https URL).'),
   source: ImageSourceSchema.describe(
-    'Absolute local file path or https (not http) URL; a relative path is rejected.',
+    'Absolute local file path or https (not http) URL. Animated GIF and WebP images loop at their source delays, sampled at scene speed. A one-frame scene uses the first image.',
   ),
   x: z.number().int().optional().describe('X offset on canvas (default: 0).'),
   y: z.number().int().optional().describe('Y offset on canvas (default: 0).'),
@@ -424,12 +505,22 @@ const ImageElementSchema = z.strictObject({
 });
 
 const SpriteElementSchema = z.strictObject({
-  type: z.literal('sprite').describe('Sprite sheet element.'),
+  type: z.literal('sprite').describe('One image reduced to body and dark colors.'),
   path: SpritePathSchema.describe(
-    'Absolute local path to the sprite sheet image; a relative path is rejected.',
+    'Absolute local path to one image. The visible bounds are sampled as a whole. Transparent and near-white samples leave empty cells.',
   ),
-  cols: z.number().int().min(1).max(64).describe('Number of columns in the sprite grid.'),
-  rows: z.number().int().min(1).max(64).describe('Number of rows in the sprite grid.'),
+  cols: z
+    .number()
+    .int()
+    .min(1)
+    .max(64)
+    .describe('Output cells across, equal to pixel width at scale 1.'),
+  rows: z
+    .number()
+    .int()
+    .min(1)
+    .max(64)
+    .describe('Output cells down, equal to pixel height at scale 1.'),
   x: XPosSchema.optional().describe('X position (default: center).'),
   y: z.number().int().optional().describe('Y position (default: 0).'),
   scale: z
@@ -439,8 +530,14 @@ const SpriteElementSchema = z.strictObject({
     .max(64)
     .optional()
     .describe('Pixel scale factor: each sprite cell renders as a scale × scale block.'),
-  bodyColor: z.string().optional().describe('Override body color.'),
-  darkColor: z.string().optional().describe('Override dark/eye color.'),
+  bodyColor: z
+    .string()
+    .optional()
+    .describe('Override the body color for all visible cells except dark ones.'),
+  darkColor: z
+    .string()
+    .optional()
+    .describe('Override the second color, used for dark cells such as eyes.'),
   ...ColorlessElementProps,
 });
 
@@ -456,7 +553,9 @@ const ElementSchema = z
     BitmapElementSchema.describe('Bitmap element using explicit palette indices.'),
     PixelsElementSchema.describe('Sparse scatter of individually colored pixels.'),
     ImageElementSchema.describe('External image element (absolute local path or https URL).'),
-    SpriteElementSchema.describe('Sprite sheet element for character or tile art.'),
+    SpriteElementSchema.describe(
+      'Reduce one image to a two-color sprite. Use image for full-color art.',
+    ),
   ])
   .superRefine((el, ctx) => {
     // The renderer compiles effect only when animate is absent, so both would drop the effect.
@@ -482,7 +581,11 @@ const LayoutEntrySchema = z
         h: z.number().describe('Height of bounding box.'),
       })
       .describe('Resolved bounding box after layout.'),
-    fits: z.boolean().describe('Whether the element fits in the canvas.'),
+    fits: z
+      .boolean()
+      .describe(
+        'Whether the box fits on the canvas on the first frame the element draws. Later motion may carry it off the panel.',
+      ),
     action: z
       .enum(['none'])
       .describe(
@@ -503,12 +606,15 @@ const LayoutEntrySchema = z
  */
 function singleFrameMotionNotice(
   elements: ReadonlyArray<z.infer<typeof ElementSchema>>,
+  layout: ReadonlyArray<{ element: number }>,
 ): string | undefined {
   const named = elements.flatMap((el, index) => {
     const keyframed = Object.values(el.animate ?? {}).some((track) => (track?.length ?? 0) >= 2);
     if (!el.effect && !keyframed) return [];
     const motion = el.effect ? `effect ${el.effect.name}` : 'animate';
-    const hidden = drawsOnFrame(el, index, 0, 1) ? '' : ', not drawn on that frame';
+    const hidden = layout.some((entry) => entry.element === index)
+      ? ''
+      : ', not drawn on that frame';
     return [`element ${index} (${el.type}, ${motion}${hidden})`];
   });
   if (named.length === 0) return;
@@ -562,7 +668,7 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
       .number()
       .int()
       .min(1)
-      .max(800)
+      .max(MAX_FRAMES)
       .default(1)
       .describe(
         'Number of animation frames (1–800, default: 1). Motion from effect or animate needs 2 or more. 20 frames at 150ms ≈ 3s loop. Up to 40 push frame by frame; more play as one GIF the device downloads from this host, so the device must reach it (behind NAT or a firewall, set PIXOO_SERVE_HOST and PIXOO_SERVE_PORT), and speed rounds to the nearest 10 ms.',
@@ -592,26 +698,12 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
     frames: z
       .number()
       .describe('Number of frames in the rendered output (1 for static, 2–800 for animations).'),
-    layout: z.array(LayoutEntrySchema).describe('Layout report for each element.'),
-    deviceState: z
-      .object({
-        reachable: z.boolean().describe('True if device responded.'),
-        channel: z.string().optional().describe('Current channel name.'),
-        brightness: z
-          .number()
-          .optional()
-          .describe('Current brightness level (0–100). Absent when device is unreachable.'),
-        screenOn: z
-          .boolean()
-          .optional()
-          .describe('True if screen is on. Absent when device is unreachable.'),
-        clockId: z
-          .number()
-          .optional()
-          .describe('Current clock face ID (faces channel only). Absent on other channels.'),
-      })
-      .optional()
-      .describe('Device state after the push. Absent when push: false.'),
+    layout: z
+      .array(LayoutEntrySchema)
+      .describe(
+        'Box for each element on its first visible frame with positive opacity, in input order.',
+      ),
+    deviceState: pushDeviceStateSchema,
     outputFiles: z
       .array(z.string())
       .optional()
@@ -633,7 +725,8 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'Device is not reachable over the network.',
       retryable: true,
-      recovery: 'Check the device is powered on and on the same network. Retry in a few seconds.',
+      recovery:
+        'Check power and network access. If pixoo_discover_devices lists the panel, match PIXOO_HARDWARE to its hardware. Retry in a few seconds.',
       thrownBy: 'service',
     },
     {
@@ -654,7 +747,7 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
     {
       reason: 'device_invalid_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: "Something answered at PIXOO_IP, but its reply was not a Pixoo's (JSON with a numeric error_code).",
+      when: 'The reply at PIXOO_IP lacks a valid Pixoo acknowledgement (numeric error_code, or ReturnCode on hardware 96).',
       retryable: false,
       recovery:
         "Something other than a Pixoo is answering at PIXOO_IP. Run pixoo_discover_devices to find the Pixoo's IP, then set PIXOO_IP to it.",
@@ -680,7 +773,7 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
       code: JsonRpcErrorCode.NotFound,
       when: 'An image source or sprite path could not be read, a sprite path was a URL, or an image URL could not be fetched.',
       recovery:
-        'Pass an absolute path to an existing, readable image file, or for an image source a reachable https URL serving 10 MiB or less; sprite sheets take an absolute local path.',
+        'Pass an absolute path to an existing, readable image file, or for an image source a reachable https URL serving 10 MiB or less. Sprites take an absolute local path.',
       thrownBy: 'service',
     },
     {
@@ -697,6 +790,14 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
       when: 'A color value could not be resolved.',
       recovery:
         'Use a hex color (#RRGGBB or #RGB, with or without the #) or a case-insensitive named color such as white, orange, or claude. See pixoo://reference/themes for palette colors.',
+    },
+    {
+      reason: 'invalid_icon',
+      code: JsonRpcErrorCode.InvalidParams,
+      when: 'An icon has both name and d or neither, an empty name, an invalid viewBox, or no fillable path.',
+      recovery:
+        'Supply exactly one built-in name or a filled SVG path d. For a custom path, omit viewBox or give four finite numbers (minX minY width height) with positive width and height.',
+      thrownBy: 'service',
     },
     {
       reason: 'unknown_icon',
@@ -732,6 +833,10 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
       );
     }
 
+    input.elements.forEach((element, index) => {
+      if (element.type === 'icon') validateIcon(element, index);
+    });
+
     ctx.log.info('Rendering scene', {
       elements: input.elements.length,
       frames: input.frames,
@@ -743,14 +848,20 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
     const validIconNames = Object.keys(ICONS).join(', ');
     let renderedFrames: Awaited<ReturnType<typeof renderScene>>['frames'];
     let layoutEntries: Awaited<ReturnType<typeof renderScene>>['layoutEntries'];
+    let sceneNotices: string[];
     try {
-      ({ frames: renderedFrames, layoutEntries } = await renderScene(
+      ({
+        frames: renderedFrames,
+        layoutEntries,
+        notices: sceneNotices,
+      } = await renderScene(
         input.background,
         // biome-ignore lint: elements are validated by zod discriminated union
         input.elements as any,
         input.frames,
         ctx,
         size,
+        input.speed,
       ));
     } catch (err) {
       /*
@@ -810,8 +921,9 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
       }),
     );
     if (fallback) notices.push(fallback);
-    const motion = isAnimation ? undefined : singleFrameMotionNotice(input.elements);
+    const motion = isAnimation ? undefined : singleFrameMotionNotice(input.elements, layoutEntries);
     if (motion) notices.push(motion);
+    notices.push(...sceneNotices);
     let pushed = false;
     let deviceState: DeviceStateSnapshot | undefined;
     if (input.push) {
@@ -845,16 +957,7 @@ export const pixooComposeScene = tool('pixoo_compose_scene', {
     const lines: string[] = [];
     lines.push(`**Pushed:** ${result.pushed ? 'Yes' : 'No'} | **Frames:** ${result.frames}`);
 
-    if (result.deviceState) {
-      const ds = result.deviceState;
-      lines.push(
-        `**Device:** ${ds.reachable ? 'Reachable' : 'Unreachable'}` +
-          (ds.channel ? ` | Channel: ${ds.channel}` : '') +
-          (ds.brightness !== undefined ? ` | Brightness: ${ds.brightness}` : '') +
-          (ds.screenOn !== undefined ? ` | Screen: ${ds.screenOn ? 'On' : 'Off'}` : '') +
-          (ds.clockId !== undefined ? ` | Clock: ${ds.clockId}` : ''),
-      );
-    }
+    if (result.deviceState) lines.push(formatDeviceState(result.deviceState));
 
     lines.push('\n**Layout:**');
     for (const entry of result.layout) {

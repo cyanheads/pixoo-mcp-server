@@ -22,6 +22,12 @@
           "isRequired": false
         },
         {
+          "name": "PIXOO_HARDWARE",
+          "description": "Hardware number from pixoo_discover_devices. Set 96 for port 9000. Leave PIXOO_IP as an address without a port.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
           "name": "PIXOO_SIZE",
           "description": "Display size in pixels: 16, 32, or 64. Must match the physical device.",
           "format": "string",
@@ -94,6 +100,12 @@
         {
           "name": "PIXOO_IP",
           "description": "Device IP address on the local network (e.g. 192.168.1.50). Required for device tools; discovery and pure-render (push: false) work without it.",
+          "format": "string",
+          "isRequired": false
+        },
+        {
+          "name": "PIXOO_HARDWARE",
+          "description": "Hardware number from pixoo_discover_devices. Set 96 for port 9000. Leave PIXOO_IP as an address without a port.",
           "format": "string",
           "isRequired": false
         },

@@ -287,6 +287,26 @@ export function drawPlacedText(
   return drawStyledText(canvas, text, px, py, style, fontVariant);
 }
 
+/** Choose a single face for the entire block, shrinking only if every line will fit. */
+export function fitTextWidth(
+  lines: readonly string[],
+  size: number,
+  scale: number,
+  fixedFont?: FontVariant,
+) {
+  const measure = (variant: FontVariant) =>
+    lines.map((text) => measureText(text, { font: FONT_FACES[variant], scale }));
+  const font = fixedFont ?? 'standard';
+  const widths = measure(font);
+  if (!fixedFont && widths.some((width) => width > size)) {
+    const compact = measure('compact');
+    if (compact.every((width) => width <= size)) {
+      return { font: 'compact', widths: compact, action: 'shrunk-to-compact' } as const;
+    }
+  }
+  return { font, widths, action: 'none' } as const;
+}
+
 /**
  * Render text with auto-fit logic: text too wide in the standard font falls back to
  * compact when compact fits. Auto-fit never picks `numerals`; only a `fixedFont` does.
@@ -309,14 +329,7 @@ export function renderAutoFitText(
 ): LayoutEntry {
   const size = canvas.width;
   const scale = style.scale ?? 1;
-  let fontVariant: FontVariant = fixedFont ?? 'standard';
-  let action: LayoutEntry['action'] = 'none';
-
-  const fitsWidth = measureText(text, { font: FONT_FACES[fontVariant], scale }) <= size;
-  if (!fitsWidth && !fixedFont && measureText(text, { font: FONT_FACES.compact, scale }) <= size) {
-    fontVariant = 'compact';
-    action = 'shrunk-to-compact';
-  }
+  const { font: fontVariant, action } = fitTextWidth([text], size, scale, fixedFont);
 
   const box = drawPlacedText(canvas, text, px, py, style, fontVariant, dx, dy);
   return {

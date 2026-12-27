@@ -711,7 +711,7 @@ describe('pixooDisplayText', () => {
     });
   });
 
-  describe('font on single-line text', () => {
+  describe('theme ink and automatic font selection', () => {
     // 5×7 overflows 64px; 3×5 fits — auto-fit shrinks it when no font is given.
     const SHRINKABLE = 'HELLO WORLD!';
 
@@ -786,6 +786,124 @@ describe('pixooDisplayText', () => {
       expect(Buffer.from(explicit.frames[0]!.buffer)).toEqual(Buffer.from(plain.frames[0]!.buffer));
       expect(explicit.sc.layout).toEqual(plain.sc.layout);
     });
+
+    it('uses explicit ink over the theme and keeps its shadow and background', async () => {
+      const { result, frames } = await render({
+        text: 'HI',
+        theme: 'ember',
+        style: { color: '#0000ff' },
+      });
+      const colors = inkColors(frames[0]!);
+      expect(colors).toContainEqual([0, 0, 255]);
+      expect(colors).toContainEqual([20, 15, 10]);
+      expect(colors).toContainEqual([26, 8, 0]);
+      const preview = result.content.find((block) => block.type === 'image');
+      if (preview?.type !== 'image') throw new Error('Missing preview');
+      const image = await sharp(Buffer.from(preview.data, 'base64')).removeAlpha().raw().toBuffer();
+      expect(image.includes(Buffer.from([0, 0, 255]))).toBe(true);
+    });
+
+    it('keeps palette precedence and reports a bad color when no palette was set', async () => {
+      const themed = { theme: 'ember', text: 'HI' } as const;
+      const base = await render(themed);
+      expect(inkColors(base.frames[0]!)).toContainEqual([255, 215, 0]);
+      const explicit = await render({ ...themed, style: { color: '#0000ff', palette: 'ice' } });
+      expect(inkColors(explicit.frames[0]!)).toContainEqual([34, 102, 204]);
+      expect(inkColors(explicit.frames[0]!)).not.toContainEqual([0, 0, 255]);
+      const error = await runToolContract(pixooDisplayText, {
+        ...themed,
+        style: { color: 'oops' },
+        push: false,
+      });
+      expectForwardedRecovery(error, pixooDisplayText.errors, 'invalid_color');
+    });
+
+    it.each(['none', 'auto', 'pulse', 'float'] as const)(
+      'shrinks the whole stack and preserves explicit ink under %s',
+      async (effect) => {
+        const { sc, result, frames } = await render({
+          text: ['DEPLOY FAILED', 'main c42c817'],
+          effect,
+          background: '#000000',
+          theme: 'ember',
+          style: { color: '#0000ff', shadow: false },
+        });
+        expect(sc.layout).toMatchObject(
+          [51, 45].map((w) => ({
+            font: 'compact',
+            action: 'shrunk-to-compact',
+            box: { w, h: 5 },
+            fits: true,
+          })),
+        );
+        expect(resultText(result).match(/action:shrunk-to-compact font:compact/g)).toHaveLength(2);
+        expect(frames.length).toBe(effect === 'none' || effect === 'auto' ? 1 : 20);
+        expect(
+          frames.some((frame) => inkColors(frame).some(([r, g, b]) => r === 0 && g === 0 && b > 0)),
+        ).toBe(true);
+        expect(
+          frames.flatMap((frame) => inkColors(frame)).every(([r, g]) => r === 0 && g === 0),
+        ).toBe(true);
+      },
+    );
+
+    it('keeps scrolling in standard when requested and retains relative offsets', async () => {
+      const { sc } = await render({ text: ['DEPLOY FAILED', 'OK'], effect: 'scroll' });
+      expect(sc.layout).toMatchObject(
+        [-6, 26].map((x) => ({ font: 'standard', action: 'scrolling', box: { x } })),
+      );
+    });
+
+    it('aligns an oversized static stack at zero without overriding numeric x', async () => {
+      const text = ['A VERY LONG LINE THAT OVERFLOWS', 'OK'];
+      const aligned = await render({ text, align: 'left' });
+      expect(aligned.sc.layout).toMatchObject(
+        [false, true].map((fits) => ({ box: { x: 0 }, fits, action: 'none', font: 'standard' })),
+      );
+      expect(resultText(aligned.result)).toContain('[1] text @ (0,32)');
+      expect((await render({ text, position: { x: 'right' } })).sc.layout).toMatchObject([
+        { box: { x: 0 } },
+        { box: { x: 53 } },
+      ]);
+      expect((await render({ text, align: 'left', position: { x: -4 } })).sc.layout).toMatchObject([
+        { box: { x: -4 } },
+        { box: { x: -4 } },
+      ]);
+    });
+
+    it('shrinks when one scaled line overflows and preserves the glyph notice and fixed fonts', async () => {
+      const input = { text: ['HELLOO', '€'], style: { scale: 2 } };
+      const { sc, result } = await render(input);
+      expect(sc.layout).toMatchObject(
+        [0, 1].map((element) => ({
+          element,
+          font: 'compact',
+          scale: 2,
+          action: 'shrunk-to-compact',
+        })),
+      );
+      expect(resultText(result)).toContain('element 1');
+      expect((await render({ ...input, font: 'standard' })).sc.layout[0]).toMatchObject({
+        font: 'standard',
+        action: 'none',
+        box: { x: 0 },
+      });
+    });
+  });
+
+  it('only changes face above panel width', async () => {
+    for (const [line, font] of [
+      ['AAAAAAAAAA<', 'standard'],
+      ['AAAAAAAAAAA', 'compact'],
+    ] as const) {
+      const result = await runToolContract(pixooDisplayText, { text: [line, 'A'], push: false });
+      expect(result.structuredContent).toMatchObject({
+        layout: [
+          { font, fits: true },
+          { font, fits: true },
+        ],
+      });
+    }
   });
 
   describe('align', () => {

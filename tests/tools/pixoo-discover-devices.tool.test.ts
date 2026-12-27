@@ -5,7 +5,7 @@
 
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { PixooClient } from '@cyanheads/pixoo-toolkit';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetServerConfig } from '@/config/server-config.js';
 import { pixooDiscoverDevices } from '@/mcp-server/tools/definitions/pixoo-discover-devices.tool.js';
@@ -36,11 +36,94 @@ describe('pixooDiscoverDevices', () => {
     delete process.env['PIXOO_PUSH_MIN_INTERVAL_MS'];
     resetServerConfig();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   function stubDiscovery(devices = fakeDevices) {
-    vi.spyOn(getPixooService(), 'discoverDevices').mockResolvedValue(devices);
+    vi.spyOn(getPixooService(), 'discoverDevices').mockResolvedValue({ devices, omitted: 0 });
   }
+
+  it.each([
+    ['', '', 'Set PIXOO_IP=192.168.1.42 and PIXOO_HARDWARE=96'],
+    ['192.168.1.42', '', 'PIXOO_HARDWARE=96'],
+    ['192.168.1.42', '92', 'PIXOO_HARDWARE=96'],
+    ['192.168.1.42', '96', undefined],
+  ])('reports the hardware and flags route mismatches (%s, %s)', async (ip, hardware, notice) => {
+    vi.stubEnv('PIXOO_IP', ip);
+    vi.stubEnv('PIXOO_HARDWARE', hardware);
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        ReturnCode: 0,
+        DeviceList: [
+          { DeviceName: 'Panel', DeviceId: 11, DevicePrivateIP: '192.168.1.42', Hardware: 96 },
+          { DeviceName: 'Other', DeviceId: 21, DevicePrivateIP: '192.168.1.43' },
+        ],
+      }),
+    );
+    const result = await runToolContract(pixooDiscoverDevices, {});
+    expect(result.structuredContent).toMatchObject({
+      devices: [
+        { name: 'Panel', id: 11, ip: '192.168.1.42', hardware: 96 },
+        { name: 'Other', id: 21, ip: '192.168.1.43' },
+      ],
+    });
+    expect(result.structuredContent).not.toHaveProperty('devices.1.hardware');
+    const text = result.content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
+    expect(text).toMatch(/hardware[^\d]*96/i);
+    if (notice) {
+      expect(result.structuredContent).toMatchObject({ notice: expect.stringContaining(notice) });
+      expect(text.replaceAll('\\', '')).toContain(notice);
+    } else expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it.each([{ ReturnCode: 3 }, { ReturnCode: 0, DeviceList: [{ DeviceName: 'Unknown' }] }])(
+    'does not turn failed discovery into an empty network',
+    async (reply) => {
+      vi.stubGlobal('fetch', async () => Response.json(reply));
+      const result = await runToolContract(pixooDiscoverDevices, {});
+      expect(result.structuredContent).toMatchObject({
+        error: { data: { reason: 'discovery_failed' } },
+      });
+    },
+  );
+
+  it('keeps addressable panels when another row has no IP or metadata', async () => {
+    vi.stubEnv('PIXOO_IP', '192.168.1.50');
+    vi.stubGlobal('fetch', async () =>
+      Response.json({
+        ReturnCode: 0,
+        DeviceList: [
+          null,
+          { DevicePrivateIP: '' },
+          { DeviceName: 'Pixoo64', DeviceId: 0, DevicePrivateIP: '192.168.1.42', Hardware: null },
+          { DevicePrivateIP: '192.168.1.43', Hardware: '96' },
+        ],
+      }),
+    );
+    const reply = await runToolContract(pixooDiscoverDevices, {});
+    expect(reply.structuredContent).toMatchObject({
+      devices: [
+        { ip: '192.168.1.42', name: 'Pixoo64', id: 0 },
+        { ip: '192.168.1.43', hardware: 96 },
+      ],
+      notice: expect.stringContaining('2'),
+    });
+    for (const key of [
+      'devices.1.id',
+      'devices.1.name',
+      'devices.0.hardware',
+      'configuredIpFound',
+    ]) {
+      expect(reply.structuredContent).not.toHaveProperty(key);
+    }
+    const text = reply.content
+      .flatMap((item) => (item.type === 'text' ? [item.text] : []))
+      .join('\n');
+    expect(text).toContain('192.168.1.43');
+    expect(text).not.toContain('undefined');
+    expect(text).toContain('without a usable IP');
+  });
 
   it('happy path — returns discovered devices array', async () => {
     stubDiscovery();
@@ -94,7 +177,7 @@ describe('pixooDiscoverDevices', () => {
   });
 
   it('discovery_failed from the real service carries retryable: true and the declared hint on both surfaces', async () => {
-    vi.spyOn(PixooClient, 'discover').mockRejectedValue(new TypeError('fetch failed'));
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
     const hint =
       'Ensure this server has internet access for the Divoom discovery endpoint, or set PIXOO_IP manually.';
     // The hint on the wire is the contract's own recovery text, not a throw-site override.

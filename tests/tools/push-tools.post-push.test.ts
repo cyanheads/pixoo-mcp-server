@@ -238,9 +238,25 @@ describe.each(TOOLS)('$name — visibility notice after a push', (tool) => {
 
   it('folds several problems into one notice', async () => {
     const { sc } = await pushTo({ screenOn: false, brightness: 3, channel: Channel.Cloud });
+    expect(sc.deviceState).toMatchObject({ previousChannel: 'cloud' });
     expect(sc.notice).toMatch(/screen is off/);
     expect(sc.notice).toMatch(/brightness is 3/);
     expect(sc.notice).toMatch(/cloud channel/);
+  });
+
+  it('retains the first channel even if read-back fails after the switch', async () => {
+    const client = stubDeviceState({ unreachable: true });
+    client.getChannel
+      .mockResolvedValueOnce({ ok: true, data: { SelectIndex: 0 } })
+      .mockResolvedValueOnce({ ok: true, data: { SelectIndex: 3 } });
+    client.setChannel.mockResolvedValueOnce({ ok: true });
+    const result = await tool.run({ push: true });
+    expect(result.structuredContent).toMatchObject({
+      pushed: true,
+      deviceState: { previousChannel: 'faces', reachable: false },
+    });
+    expect(resultText(result)).toContain('Previous channel: faces');
+    expect(client.getChannel).toHaveBeenCalledTimes(3);
   });
 
   it.each<[string, FakeDeviceState]>([
@@ -252,8 +268,12 @@ describe.each(TOOLS)('$name — visibility notice after a push', (tool) => {
   });
 
   it('adds no notice when the read-back could not reach the device', async () => {
-    const { sc } = await pushTo({ unreachable: true, screenOn: false });
-    expect(sc.deviceState).toEqual({ reachable: false });
+    const { sc, result } = await pushTo({ unreachable: true, screenOn: false });
+    expect(sc.deviceState).toEqual({
+      reachable: false,
+      failure: { reason: 'device_unreachable', message: expect.stringContaining('PIXOO_HARDWARE') },
+    });
+    expect(resultText(result)).toContain('device_unreachable');
     expect(sc).not.toHaveProperty('notice');
   });
 
@@ -268,6 +288,7 @@ describe.each(TOOLS)('$name — visibility notice after a push', (tool) => {
   if (tool.animated) {
     it('checks visibility after an animation push too', async () => {
       const { sc } = await pushTo({ screenOn: false }, tool.animated);
+      expect(sc.deviceState).toMatchObject({ previousChannel: 'custom' });
       expect(sc.notice).toMatch(/screen is off/);
     });
   }

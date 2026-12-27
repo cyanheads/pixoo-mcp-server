@@ -518,6 +518,7 @@ describe('PixooService.pushAnimation past 40 frames', () => {
     expect(state).toEqual(await svc.pushFrame(frames[0]!, createMockContext()));
     expect(state).toEqual({
       reachable: true,
+      previousChannel: 'custom',
       channel: 'custom',
       brightness: 80,
       screenOn: true,
@@ -906,6 +907,7 @@ describe('PixooService — a cancelled push', () => {
       getPixooService().pushFrame(new Canvas(64), createMockContext({ signal: controller.signal })),
     ).resolves.toEqual({
       reachable: true,
+      previousChannel: 'custom',
       channel: 'custom',
       brightness: 80,
       screenOn: true,

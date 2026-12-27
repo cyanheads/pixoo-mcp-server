@@ -9,19 +9,17 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import {
   type Canvas,
-  type LoadedAnimation,
-  loadAnimation,
-  loadImage,
   NAMED_COLORS,
   type PixooSize,
   tryResolveColor,
 } from '@cyanheads/pixoo-toolkit';
-import sharp from 'sharp';
 import { getServerConfig } from '@/config/server-config.js';
 import { ImageSourceSchema } from '@/mcp-server/tools/asset-source-schema.js';
 import { pushKeepingPreview, visibilityNotice } from '@/mcp-server/tools/device-push.js';
+import { formatDeviceState, pushDeviceStateSchema } from '@/mcp-server/tools/device-state.js';
 import { FinishSchema } from '@/mcp-server/tools/finish-schema.js';
 import { finishFrames } from '@/renderer/finish.js';
+import { loadFrames, MAX_FRAMES } from '@/renderer/load-frames.js';
 import {
   autoSavePreview,
   buildContactSheet,
@@ -39,33 +37,12 @@ import {
   MAX_FRAME_PUSH,
 } from '@/services/pixoo/pixoo-service.js';
 
-/** Most frames an animation pushes; past MAX_FRAME_PUSH the device downloads them as one GIF. */
-const MAX_FRAMES = 800;
-
-/** Formats the decoder reports that may hold several frames. */
-const ANIMATED_FORMATS: ReadonlySet<string> = new Set(['gif', 'webp']);
-
 /** Per-frame speed, in ms, for an animation whose source records no delays. */
 const DEFAULT_SPEED_MS = 150;
 
 /** The per-frame speed range, in ms, an animation pushes at — as on pixoo_compose_scene. */
 const MIN_SPEED_MS = 10;
 const MAX_SPEED_MS = 2000;
-
-/**
- * Decode `image` into display-size frames. A source the decoder reports as GIF or WebP
- * loads every frame, sampled evenly down to `maxFrames`; any other format loads as a
- * still. The content decides, not the file extension.
- */
-async function loadFrames(
-  image: string | Uint8Array,
-  placement: Parameters<typeof loadImage>[1],
-  maxFrames: number,
-): Promise<LoadedAnimation> {
-  const { format } = await sharp(image).metadata();
-  if (ANIMATED_FORMATS.has(format)) return loadAnimation(image, { ...placement, maxFrames });
-  return { frames: [await loadImage(image, placement)], delays: [0], sourceFrames: 1 };
-}
 
 /**
  * Approximate the loop length with one delay per frame. Use the total duration over the
@@ -141,25 +118,7 @@ export const pixooPushImage = tool('pixoo_push_image', {
       .describe(
         'Milliseconds per frame before GIF encoding rounds to the nearest 10 ms. Absent for a still.',
       ),
-    deviceState: z
-      .object({
-        reachable: z.boolean().describe('True if device responded.'),
-        channel: z.string().optional().describe('Current channel name.'),
-        brightness: z
-          .number()
-          .optional()
-          .describe('Current brightness level (0–100). Absent when device is unreachable.'),
-        screenOn: z
-          .boolean()
-          .optional()
-          .describe('True if screen is on. Absent when device is unreachable.'),
-        clockId: z
-          .number()
-          .optional()
-          .describe('Current clock face ID (faces channel only). Absent on other channels.'),
-      })
-      .optional()
-      .describe('Device state after the push. Absent when push: false.'),
+    deviceState: pushDeviceStateSchema,
     outputFiles: z
       .array(z.string())
       .optional()
@@ -178,7 +137,8 @@ export const pixooPushImage = tool('pixoo_push_image', {
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'Device is not reachable over the network.',
       retryable: true,
-      recovery: 'Check the device is powered on and on the same network. Retry in a few seconds.',
+      recovery:
+        'Check power and network access. If pixoo_discover_devices lists the panel, match PIXOO_HARDWARE to its hardware. Retry in a few seconds.',
       thrownBy: 'service',
     },
     {
@@ -199,7 +159,7 @@ export const pixooPushImage = tool('pixoo_push_image', {
     {
       reason: 'device_invalid_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: "Something answered at PIXOO_IP, but its reply was not a Pixoo's (JSON with a numeric error_code).",
+      when: 'The reply at PIXOO_IP lacks a valid Pixoo acknowledgement (numeric error_code, or ReturnCode on hardware 96).',
       retryable: false,
       recovery:
         "Something other than a Pixoo is answering at PIXOO_IP. Run pixoo_discover_devices to find the Pixoo's IP, then set PIXOO_IP to it.",
@@ -348,16 +308,7 @@ export const pixooPushImage = tool('pixoo_push_image', {
     const speed = result.speed !== undefined ? ` | **Speed:** ${result.speed} ms per frame` : '';
     lines.push(`**Pushed:** ${result.pushed ? 'Yes' : 'No'} | ${frames}${speed}`);
 
-    if (result.deviceState) {
-      const ds = result.deviceState;
-      lines.push(
-        `**Device:** ${ds.reachable ? 'Reachable' : 'Unreachable'}` +
-          (ds.channel ? ` | Channel: ${ds.channel}` : '') +
-          (ds.brightness !== undefined ? ` | Brightness: ${ds.brightness}` : '') +
-          (ds.screenOn !== undefined ? ` | Screen: ${ds.screenOn ? 'On' : 'Off'}` : '') +
-          (ds.clockId !== undefined ? ` | Clock: ${ds.clockId}` : ''),
-      );
-    }
+    if (result.deviceState) lines.push(formatDeviceState(result.deviceState));
 
     if (result.outputFiles?.length) {
       lines.push(`**Saved:** ${result.outputFiles.map(escapeMarkdownInline).join(', ')}`);

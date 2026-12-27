@@ -17,9 +17,11 @@ import { pixooControlDevice } from './mcp-server/tools/definitions/pixoo-control
 import { pixooDesignBrief } from './mcp-server/tools/definitions/pixoo-design-brief.tool.js';
 import { pixooDiscoverDevices } from './mcp-server/tools/definitions/pixoo-discover-devices.tool.js';
 import { pixooDisplayText } from './mcp-server/tools/definitions/pixoo-display-text.tool.js';
+import { pixooListClockFaces } from './mcp-server/tools/definitions/pixoo-list-clock-faces.tool.js';
 import { pixooOverlayText } from './mcp-server/tools/definitions/pixoo-overlay-text.tool.js';
 import { pixooPushImage } from './mcp-server/tools/definitions/pixoo-push-image.tool.js';
 import { pixooRenderHtml } from './mcp-server/tools/definitions/pixoo-render-html.tool.js';
+import { pixooRunDeviceTool } from './mcp-server/tools/definitions/pixoo-run-device-tool.tool.js';
 import { getBrowserRenderer, initBrowserRenderer } from './services/browser/browser-renderer.js';
 import { initPixooService } from './services/pixoo/pixoo-service.js';
 
@@ -41,6 +43,8 @@ await createApp({
         }),
     pixooOverlayText,
     pixooControlDevice,
+    pixooListClockFaces,
+    pixooRunDeviceTool,
     pixooDiscoverDevices,
     pixooDesignBrief,
   ],

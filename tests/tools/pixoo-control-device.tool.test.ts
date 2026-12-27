@@ -219,7 +219,15 @@ describe('pixooControlDevice', () => {
       const notice =
         'brightness:50 failed (response): Reply to Channel/SetBrightness is not JSON — is 127.0.0.1 a Pixoo?';
       expect(result.isError).toBeFalsy();
-      expect(result.structuredContent).toEqual({ reachable: false, applied: [], notice });
+      expect(result.structuredContent).toEqual({
+        reachable: false,
+        applied: [],
+        notice,
+        failure: {
+          reason: 'device_invalid_response',
+          message: expect.stringContaining('PIXOO_IP'),
+        },
+      });
       expect(device.commands).toEqual(['Channel/SetBrightness', 'Channel/GetIndex']);
     });
   });

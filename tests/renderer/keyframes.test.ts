@@ -15,6 +15,7 @@ import {
   interpolateKeyframe,
   type KeyframeEntry,
   type KeyframeMap,
+  orderedTracks,
 } from '@/renderer/keyframes.js';
 import { type RectElement, renderFrame } from '@/renderer/scene-renderer.js';
 import { inkPixels } from '../helpers/canvas-ink.js';
@@ -25,6 +26,22 @@ function opacities(keyframes: KeyframeMap): Array<KeyframeEntry[1]> {
 }
 
 describe('interpolateKeyframe', () => {
+  it('sorts without mutating input or reordering a jump at equal frame indices', () => {
+    const dx: KeyframeEntry[] = [
+      [4, 40],
+      [2, 10],
+      [0, 0],
+      [2, 30],
+    ];
+    const ordered = orderedTracks({ dx });
+    expect(ordered['dx']).toEqual([
+      [0, 0],
+      [2, 10],
+      [2, 30],
+      [4, 40],
+    ]);
+    expect(dx[0]).toEqual([4, 40]);
+  });
   it('returns default 0 for empty frames array', () => {
     expect(interpolateKeyframe([], 5)).toBe(0);
   });
@@ -357,6 +374,16 @@ describe('compileEffect', () => {
     for (const [, v] of vis) {
       expect(typeof v).toBe('boolean');
     }
+  });
+
+  it.each([0.5, -0.5, 1.5])('wraps blink phase %s on an odd period', (phase) => {
+    const visible = compileEffect('blink', { period: 5, phase }, 5)['visible']!;
+    expect(visible.map(([, on]) => on)).toEqual([false, false, false, true, true]);
+  });
+
+  it('keeps the one-frame phase shift exact at the blink boundary', () => {
+    const visible = compileEffect('blink', { period: 5, phase: 0.2 }, 5)['visible']!;
+    expect(visible.map(([, on]) => on)).toEqual([true, false, false, false, true]);
   });
 
   it('pulse values stay within 50–100 range', () => {

@@ -10,15 +10,22 @@ import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import {
   type Canvas,
   Channel,
-  type DiscoveredDevice,
-  PixooClient,
+  type PixooClient,
   type PixooFailure,
   type PixooResult,
-  type PixooSize,
 } from '@cyanheads/pixoo-toolkit';
 import { getServerConfig } from '@/config/server-config.js';
 import { encodePanelGif } from '@/renderer/preview.js';
 import { openGifHost } from '@/services/pixoo/gif-host.js';
+import type { DeviceAction } from './device-action.js';
+import { createPixooClient } from './device-client.js';
+import {
+  DEVICE_FAILURE_MESSAGES,
+  HOUR_FORMATS,
+  ROTATIONS,
+  TEMPERATURE_UNITS,
+} from './device-settings.js';
+import { type Discovery, discoverPanels } from './discovery.js';
 
 /**
  * Most frames an animation pushes as one `Draw/SendHttpGif` request each — the device
@@ -31,8 +38,14 @@ export interface DeviceStateSnapshot {
   brightness?: number;
   channel?: string;
   clockId?: number;
+  failure?: { reason: keyof typeof DEVICE_FAILURE_MESSAGES; message: string };
+  hourFormat?: (typeof HOUR_FORMATS)[number];
+  mirror?: boolean;
+  previousChannel?: string;
   reachable: boolean;
+  rotation?: (typeof ROTATIONS)[number];
   screenOn?: boolean;
+  temperatureUnit?: (typeof TEMPERATURE_UNITS)[number];
 }
 
 /** Channel name ↔ enum mapping. */
@@ -49,6 +62,14 @@ const CHANNEL_ENUM_TO_NAME: Record<number, string> = {
   [Channel.Visualizer]: 'visualizer',
   [Channel.Custom]: 'custom',
 };
+
+function unreachable(reason: keyof typeof DEVICE_FAILURE_MESSAGES): DeviceStateSnapshot {
+  return { reachable: false, failure: { reason, message: DEVICE_FAILURE_MESSAGES[reason] } };
+}
+
+function channelName(index: number) {
+  return Number.isInteger(index) ? CHANNEL_ENUM_TO_NAME[index] : undefined;
+}
 
 /** Error-contract reasons a failed device call maps to. */
 export type DeviceFailureReason =
@@ -133,7 +154,7 @@ function mapFailure(fail: PixooFailure): never {
       throw serviceUnavailable(`Invalid device response: ${fail.message}`, { reason, retryable });
     case 'device_rejected':
       throw serviceUnavailable(
-        `Device rejected command (error_code ${fail.deviceCode ?? '?'}): ${fail.message}`,
+        `Device rejected command (code ${fail.deviceCode ?? '?'}): ${fail.message}`,
         { reason, deviceCode: fail.deviceCode },
       );
   }
@@ -146,53 +167,47 @@ export class PixooService {
 
   /** Get or lazily create the PixooClient. Throws no_device_configured if PIXOO_IP is absent. */
   private getClient(): PixooClient {
-    if (!this.client) {
-      const cfg = getServerConfig();
-      if (!cfg.pixooIp) {
-        throw invalidParams(
-          'No device configured — PIXOO_IP is not set. Run pixoo_discover_devices to find your device IP.',
-          { reason: 'no_device_configured' },
-        );
-      }
-      this.client = new PixooClient(cfg.pixooIp, {
-        size: cfg.pixooSize as PixooSize,
-        timeout: 5000,
-        retries: 1,
-      });
-    }
+    this.client ??= createPixooClient(1);
     return this.client;
   }
 
-  /** Get a read-only status snapshot, tolerating failures gracefully. */
-  async getStatus(ctx: Context): Promise<DeviceStateSnapshot> {
-    const cfg = getServerConfig();
-    if (!cfg.pixooIp) {
-      return { reachable: false };
-    }
+  /** A valid channel read stays useful even if the separate configuration read fails. */
+  async getStatus(ctx: Context, includeSettings = false): Promise<DeviceStateSnapshot> {
+    ctx.signal.throwIfAborted();
+    if (!getServerConfig().pixooIp) return unreachable('no_device_configured');
     const client = this.getClient();
-
-    try {
-      const channelRes = await client.getChannel();
-      if (!channelRes.ok) {
-        ctx.log.warning('Failed to read channel during status check', { kind: channelRes.kind });
-        return { reachable: false };
-      }
-      const channelName = CHANNEL_ENUM_TO_NAME[channelRes.data.SelectIndex] ?? 'unknown';
-
-      const configRes = await client.getConfig();
-      if (!configRes.ok) {
-        return { reachable: true, channel: channelName };
-      }
-
-      const cfg_ = configRes.data;
-      const snapshot: DeviceStateSnapshot = { reachable: true, channel: channelName };
-      if (cfg_.Brightness !== undefined) snapshot.brightness = cfg_.Brightness;
-      if (cfg_.LightSwitch !== undefined) snapshot.screenOn = cfg_.LightSwitch === 1;
-      if (cfg_.CurClockId !== undefined) snapshot.clockId = cfg_.CurClockId;
-      return snapshot;
-    } catch {
-      return { reachable: false };
+    const channelRes = await client.getChannel();
+    ctx.signal.throwIfAborted();
+    if (!channelRes.ok) return unreachable(classifyDeviceFailure(channelRes).reason);
+    const snapshot: DeviceStateSnapshot = {
+      reachable: true,
+      channel: channelName(channelRes.data.SelectIndex) ?? 'unknown',
+    };
+    const config = await client.getConfig();
+    if (!config.ok) return snapshot;
+    const {
+      Brightness,
+      LightSwitch,
+      CurClockId,
+      Time24Flag,
+      TemperatureMode,
+      GyrateAngle,
+      MirrorFlag,
+    } = config.data;
+    if (typeof Brightness === 'number' && Brightness >= 0 && Brightness <= 100)
+      snapshot.brightness = Brightness;
+    if (LightSwitch === 1 || LightSwitch === 0) snapshot.screenOn = LightSwitch === 1;
+    if (typeof CurClockId === 'number' && Number.isSafeInteger(CurClockId) && CurClockId >= 0)
+      snapshot.clockId = CurClockId;
+    if (includeSettings) {
+      if (Time24Flag === 0 || Time24Flag === 1) snapshot.hourFormat = HOUR_FORMATS[Time24Flag];
+      if (TemperatureMode === 0 || TemperatureMode === 1)
+        snapshot.temperatureUnit = TEMPERATURE_UNITS[TemperatureMode];
+      if (GyrateAngle === 0 || GyrateAngle === 1 || GyrateAngle === 2 || GyrateAngle === 3)
+        snapshot.rotation = ROTATIONS[GyrateAngle];
+      if (MirrorFlag === 0 || MirrorFlag === 1) snapshot.mirror = MirrorFlag === 1;
     }
+    return snapshot;
   }
 
   /** Push a single canvas frame, respecting the minimum interval pacing. */
@@ -287,7 +302,7 @@ export class PixooService {
     if (wait > 0) await delay(wait, ctx.signal);
 
     // Ensure Custom channel
-    await this.ensureCustomChannel(ctx);
+    const previousChannel = await this.ensureCustomChannel(ctx);
 
     // Cancelled during the channel switch, whose commands take no signal: send no push command.
     ctx.signal.throwIfAborted();
@@ -302,14 +317,16 @@ export class PixooService {
     this.lastPushTime = Date.now();
 
     // Read back device state (degrade gracefully on failure)
-    return await this.getStatus(ctx);
+    const state = await this.getStatus(ctx);
+    if (previousChannel !== undefined) state.previousChannel = previousChannel;
+    return state;
   }
 
   /**
    * Switch to Custom channel if not already there. The channel commands take no signal,
    * so a cancellation that arrives during one rejects with its reason before the next.
    */
-  async ensureCustomChannel(ctx: Context): Promise<void> {
+  async ensureCustomChannel(ctx: Context): Promise<string | undefined> {
     const client = this.getClient();
     const channelRes = await client.getChannel();
     if (!channelRes.ok) {
@@ -333,6 +350,7 @@ export class PixooService {
         }
       }
     }
+    return channelName(channelRes.data.SelectIndex);
   }
 
   /** Set brightness on the device. */
@@ -376,24 +394,84 @@ export class PixooService {
     return client.sendText(opts);
   }
 
-  /** Clear a text overlay. */
-  clearText(id: number, ctx: Context): Promise<PixooResult> {
-    const client = this.getClient();
-    ctx.log.debug('Clearing text overlay', { id });
-    return client.clearText(id);
+  /** The documented clear has no slot selector. */
+  clearText(ctx: Context): Promise<PixooResult> {
+    return this.getClient().send('Draw/ClearHttpText', {}, { signal: ctx.signal });
   }
 
-  /** Discover devices on LAN. */
-  async discoverDevices(timeoutMs: number, ctx: Context): Promise<DiscoveredDevice[]> {
-    ctx.log.info('Discovering Pixoo devices on LAN', { timeoutMs });
-    try {
-      return await PixooClient.discover(timeoutMs);
-    } catch {
-      throw serviceUnavailable(
-        'Divoom cloud discovery endpoint unreachable — check internet connectivity.',
-        { reason: 'discovery_failed', retryable: true },
-      );
+  /** Send a firmware-updated clock or weather overlay, with no URL or user-provided text. */
+  sendItem(
+    item: {
+      TextId: number;
+      type: number;
+      x: number;
+      y: number;
+      TextWidth: number;
+      Textheight: number;
+      dir: number;
+      align: number;
+      font: number;
+      speed: number;
+      color: string;
+    },
+    ctx: Context,
+  ): Promise<PixooResult> {
+    return this.getClient().send(
+      'Draw/SendHttpItemList',
+      { ItemList: [item] },
+      { signal: ctx.signal },
+    );
+  }
+
+  /** Each display setting uses a zero-based Mode value. */
+  setMode(
+    command:
+      | 'Device/SetTime24Flag'
+      | 'Device/SetDisTempMode'
+      | 'Device/SetScreenRotationAngle'
+      | 'Device/SetMirrorMode',
+    mode: number,
+    ctx: Context,
+  ): Promise<PixooResult> {
+    return this.getClient().send(command, { Mode: mode }, { signal: ctx.signal });
+  }
+
+  /** Never retry time-sensitive commands. A lost acknowledgement can follow a successful start. */
+  async runDeviceTool(action: DeviceAction, ctx: Context): Promise<DeviceStateSnapshot> {
+    ctx.signal.throwIfAborted();
+    const client = createPixooClient(0);
+    let result: PixooResult;
+    switch (action.tool) {
+      case 'timer': {
+        const seconds = action.action === 'start' ? action.seconds : 0;
+        result = await client.setTimer(
+          Math.floor(seconds / 60),
+          seconds % 60,
+          action.action === 'start',
+        );
+        break;
+      }
+      case 'stopwatch':
+        result = await client.setStopwatch(action.action);
+        break;
+      case 'scoreboard':
+        result = await client.setScoreboard(action.blue, action.red);
+        break;
+      case 'noise_meter':
+        result = await client.setNoise(action.action === 'start');
+        break;
+      case 'buzzer':
+        result = await client.playBuzzer(action.onMs, action.offMs, action.totalMs);
+        break;
     }
+    ctx.signal.throwIfAborted();
+    if (!result.ok) mapFailure(result);
+    return this.getStatus(ctx);
+  }
+
+  /** Discover panels and their hardware generation. */
+  discoverDevices(timeoutMs: number, ctx: Context): Promise<Discovery> {
+    return discoverPanels(timeoutMs, ctx.signal);
   }
 }
 

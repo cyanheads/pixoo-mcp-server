@@ -327,7 +327,11 @@ describe('pixooRenderHtml — animation', () => {
     process.env['PIXOO_OUTPUT_DIR'] = outDir;
     resetServerConfig();
     try {
-      const { result, client, sc } = await pushHtml({ html: '<p>hi</p>', frames: 20 });
+      // A different color per frame makes lost, repeated or reordered frames observable.
+      const { result, client, sc } = await pushHtml({
+        html: fillPage('[frame * 12, 255 - frame * 10, frame * 5]'),
+        frames: 20,
+      });
 
       expect(result.isError).toBeFalsy();
       expect(client.push).not.toHaveBeenCalled();
@@ -336,6 +340,9 @@ describe('pixooRenderHtml — animation', () => {
       expect(frames).toHaveLength(20);
       expect(client.pushAnimation.mock.calls[0]![1]).toBe(150);
       expect(new Set(frames.map(hashOf)).size).toBe(20);
+      expect(frames.map(solidColor)).toEqual(
+        Array.from({ length: 20 }, (_, i) => [i * 12, 255 - i * 10, i * 5]),
+      );
 
       const [call] = calls as [FakeRenderCall];
       expect(call.evaluated).toEqual(

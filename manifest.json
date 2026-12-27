@@ -21,6 +21,7 @@
         "MCP_AUTH_MODE": "none",
         "NODE_ENV": "production",
         "PIXOO_IP": "${user_config.pixoo_ip}",
+        "PIXOO_HARDWARE": "${user_config.pixoo_hardware}",
         "PIXOO_SIZE": "${user_config.pixoo_size}",
         "PIXOO_OUTPUT_DIR": "${user_config.pixoo_output_dir}",
         "PIXOO_PUSH_MIN_INTERVAL_MS": "${user_config.pixoo_push_min_interval_ms}",
@@ -41,6 +42,13 @@
       "type": "string",
       "title": "Pixoo Device IP",
       "description": "IP address of your Pixoo display on the local network (e.g. 192.168.1.50). Required for device tools. Run pixoo_discover_devices to find it.",
+      "required": false,
+      "default": ""
+    },
+    "pixoo_hardware": {
+      "type": "string",
+      "title": "Pixoo Hardware Version",
+      "description": "Hardware number from pixoo_discover_devices. Set 96 for a Pixoo-64 that uses port 9000. Leave blank for the standard route.",
       "required": false,
       "default": ""
     },

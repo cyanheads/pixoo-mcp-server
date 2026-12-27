@@ -32,7 +32,7 @@ export interface IconLook {
 /**
  * Draw an icon placed the way a scene `icon` element places it: `w`/`h` default to 12,
  * `x`/`y` (default 0) resolve against the canvas for that size, then shift by `dx`/`dy`,
- * and `viewBox` (`"minX minY W H"`, W and H defaulting to 16) scales the paths into the
+ * and `viewBox` (`"minX minY W H"`) maps the source origin and dimensions into the
  * box. A palette ramps the icon top to bottom; otherwise it draws in `color`. The scene
  * renderer and the `pixoo` page runtime both place icons here. Returns the drawn box.
  */
@@ -49,9 +49,10 @@ export function drawPlacedIcon(
   const px = resolveX(x, w, canvas.width, dx);
   const py = resolveY(y, h, canvas.height, dy);
   const rgb: RGB = color ? resolveColor(color) : [255, 255, 255];
-  const vbParts = viewBox.split(/\s+/).map(Number);
-  const svgViewBox: [number, number] = [vbParts[2] ?? 16, vbParts[3] ?? 16];
-  const targetRect: Rect = [px, py, w, h];
+  const [minX, minY, width, height] = parseViewBox(viewBox);
+  const svgViewBox: [number, number] = [width, height];
+  // The toolkit scales from (0,0). Translate its drawing origin, never the layout box.
+  const targetRect: Rect = [px - (minX / width) * w, py - (minY / height) * h, w, h];
   if (palette) {
     renderIconRamp(canvas, paths, svgViewBox, targetRect, palette);
   } else {
@@ -61,6 +62,16 @@ export function drawPlacedIcon(
 }
 
 type Rect = [number, number, number, number];
+
+/** Parse a validated SVG viewBox. Keep empty fields between repeated commas invalid. */
+export function parseViewBox(value: string): Rect {
+  const parts = value.trim().split(/\s*,\s*|\s+/);
+  if (parts.length > 4) return [NaN, NaN, NaN, NaN];
+  const [x = NaN, y = NaN, w = NaN, h = NaN] = parts.map((part) =>
+    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][+-]?\d+)?$/.test(part) ? Number(part) : NaN,
+  );
+  return [x, y, w, h];
+}
 
 /**
  * Strokes floor their coordinates. Center each fill on the resulting pixel, keeping
@@ -100,7 +111,12 @@ function drawIconPaths(
 ): void {
   if (paths.fill) {
     const box = paths.fillBox ? alignedBox(paths.fillBox, targetRect) : targetRect;
-    renderSvgPath(canvas, paths.fill, color, svgViewBox, box);
+    // A circle sampled in a 3×3 box loses all four corners and reads as another ray.
+    if (paths.fillBox === 'disk' && box[2] === 3 && box[3] === 3) {
+      canvas.fillRect(...box, color);
+    } else {
+      renderSvgPath(canvas, paths.fill, color, svgViewBox, box);
+    }
   }
   if (paths.stroke) {
     const box = paths.fillBox === 'disk' ? alignedBox('rays', targetRect) : targetRect;

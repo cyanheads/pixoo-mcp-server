@@ -24,6 +24,10 @@ describe('pixooOverlayText', () => {
     process.env['PIXOO_PUSH_MIN_INTERVAL_MS'] = '0';
     process.env['PIXOO_IP'] = '10.0.0.1';
     initPixooService(fakeConfig, fakeStorage);
+    vi.spyOn(getPixooService(), 'getStatus').mockResolvedValue({
+      reachable: true,
+      channel: 'custom',
+    });
   });
 
   afterEach(() => {
@@ -336,8 +340,8 @@ describe('pixooOverlayText', () => {
         const error = (rejected.structuredContent as { error: { code: number; message: string } })
           .error;
         expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
-        expect(error.message).toContain(`width must be 0–${size}`);
-        expect(resultText(rejected)).toContain(`width must be 0–${size}`);
+        expect(error.message).toContain(`width must be 16–${size}`);
+        expect(resultText(rejected)).toContain(`width must be 16–${size}`);
         expect(sendText).not.toHaveBeenCalled();
       },
     );

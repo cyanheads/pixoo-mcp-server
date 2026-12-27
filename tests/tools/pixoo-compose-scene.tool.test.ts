@@ -702,10 +702,10 @@ describe('pixooComposeScene', () => {
       }
     });
 
-    it('a sprite path given as a URL says sprite sheets take an absolute local path', async () => {
+    it('a sprite path given as a URL says sprites take an absolute local path', async () => {
       const url = 'https://example.com/art.png';
       const result = await render([{ type: 'sprite', path: url, cols: 2, rows: 1 }]);
-      const message = `Sprite sheet path "${url}" is a URL; sprite sheets take an absolute local path.`;
+      const message = `Sprite path "${url}" is a URL. Sprites take an absolute local path.`;
       expect(result.structuredContent).toMatchObject({
         error: {
           code: JsonRpcErrorCode.NotFound,
@@ -717,7 +717,7 @@ describe('pixooComposeScene', () => {
       expectForwardedRecovery(result, pixooComposeScene.errors, 'asset_not_found');
       expect(
         pixooComposeScene.errors?.find((entry) => entry.reason === 'asset_not_found')?.recovery,
-      ).toContain('sprite sheets take an absolute local path');
+      ).toContain('Sprites take an absolute local path');
     });
   });
 
@@ -867,7 +867,7 @@ describe('pixooComposeScene', () => {
           elements: [{ type: 'sprite', path: url, cols: 2, rows: 1 }],
           push: false,
         });
-        const message = `Sprite sheet path "${url}" is a URL; sprite sheets take an absolute local path.`;
+        const message = `Sprite path "${url}" is a URL. Sprites take an absolute local path.`;
         expect(result.structuredContent).toMatchObject({
           error: {
             code: JsonRpcErrorCode.NotFound,
@@ -2956,7 +2956,7 @@ describe('pixooComposeScene', () => {
       );
       expect(result.isError).toBeFalsy();
       expect(noticeOf(result)).toBe(
-        fallbackNotice('element 0 "€" (U+20AC); element 1 "×" (U+00D7); element 2 "©" (U+00A9)'),
+        `${fallbackNotice('element 0 "€" (U+20AC); element 1 "×" (U+00D7); element 2 "©" (U+00A9)')} Never drawn in this scene: element 0 (text). Check visibility and opacity.`,
       );
     });
 
@@ -3364,8 +3364,8 @@ describe('pixooComposeScene — effect and animate on a one-frame scene', () => 
     ['fade-in', square({ effect: { name: 'fade-in' } }), 'effect fade-in', false],
     ['blink at its default period', square({ effect: { name: 'blink' } }), 'effect blink', false],
     [
-      'blink with period 1',
-      square({ effect: { name: 'blink', period: 1 } }),
+      'blink shifted by a half-cycle',
+      square({ effect: { name: 'blink', period: 2, phase: 0.5 } }),
       'effect blink',
       false,
     ],

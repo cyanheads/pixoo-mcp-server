@@ -11,6 +11,7 @@ import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { type Canvas, NAMED_COLORS, savePng, tryResolveColor } from '@cyanheads/pixoo-toolkit';
 import { getServerConfig } from '@/config/server-config.js';
 import { pushKeepingPreview, visibilityNotice } from '@/mcp-server/tools/device-push.js';
+import { formatDeviceState, pushDeviceStateSchema } from '@/mcp-server/tools/device-state.js';
 import { FinishSchema } from '@/mcp-server/tools/finish-schema.js';
 import { finishFrames } from '@/renderer/finish.js';
 import { pageRuntime, pageScripts } from '@/renderer/page-scripts.js';
@@ -105,25 +106,7 @@ export const pixooRenderHtml = tool('pixoo_render_html', {
       .describe(
         "The page's uncaught errors, console.error output, and blocked request URLs, in the order they arrived: the first 20, each cut to 500 characters. Empty when the page reported none.",
       ),
-    deviceState: z
-      .object({
-        reachable: z.boolean().describe('True if device responded.'),
-        channel: z.string().optional().describe('Current channel name.'),
-        brightness: z
-          .number()
-          .optional()
-          .describe('Current brightness level (0–100). Absent when device is unreachable.'),
-        screenOn: z
-          .boolean()
-          .optional()
-          .describe('True if screen is on. Absent when device is unreachable.'),
-        clockId: z
-          .number()
-          .optional()
-          .describe('Current clock face ID (faces channel only). Absent on other channels.'),
-      })
-      .optional()
-      .describe('Device state after the push. Absent when push: false.'),
+    deviceState: pushDeviceStateSchema,
     outputFiles: z
       .array(z.string())
       .optional()
@@ -190,7 +173,8 @@ export const pixooRenderHtml = tool('pixoo_render_html', {
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'Device is not reachable over the network.',
       retryable: true,
-      recovery: 'Check the device is powered on and on the same network. Retry in a few seconds.',
+      recovery:
+        'Check power and network access. If pixoo_discover_devices lists the panel, match PIXOO_HARDWARE to its hardware. Retry in a few seconds.',
       thrownBy: 'service',
     },
     {
@@ -211,7 +195,7 @@ export const pixooRenderHtml = tool('pixoo_render_html', {
     {
       reason: 'device_invalid_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: "Something answered at PIXOO_IP, but its reply was not a Pixoo's (JSON with a numeric error_code).",
+      when: 'The reply at PIXOO_IP lacks a valid Pixoo acknowledgement (numeric error_code, or ReturnCode on hardware 96).',
       retryable: false,
       recovery:
         "Something other than a Pixoo is answering at PIXOO_IP. Run pixoo_discover_devices to find the Pixoo's IP, then set PIXOO_IP to it.",
@@ -362,16 +346,7 @@ export const pixooRenderHtml = tool('pixoo_render_html', {
     const lines: string[] = [];
     lines.push(`**Pushed:** ${result.pushed ? 'Yes' : 'No'} | **Frames:** ${result.frames}`);
 
-    if (result.deviceState) {
-      const ds = result.deviceState;
-      lines.push(
-        `**Device:** ${ds.reachable ? 'Reachable' : 'Unreachable'}` +
-          (ds.channel ? ` | Channel: ${ds.channel}` : '') +
-          (ds.brightness !== undefined ? ` | Brightness: ${ds.brightness}` : '') +
-          (ds.screenOn !== undefined ? ` | Screen: ${ds.screenOn ? 'On' : 'Off'}` : '') +
-          (ds.clockId !== undefined ? ` | Clock: ${ds.clockId}` : ''),
-      );
-    }
+    if (result.deviceState) lines.push(formatDeviceState(result.deviceState));
 
     if (result.pageErrors.length === 0) {
       lines.push('**Page errors:** none');

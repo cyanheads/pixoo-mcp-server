@@ -6,9 +6,10 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
-import { Canvas, measureText, NAMED_COLORS, type PixooSize } from '@cyanheads/pixoo-toolkit';
+import { Canvas, NAMED_COLORS, type PixooSize } from '@cyanheads/pixoo-toolkit';
 import { getServerConfig } from '@/config/server-config.js';
 import { pushKeepingPreview, visibilityNotice } from '@/mcp-server/tools/device-push.js';
+import { formatDeviceState, pushDeviceStateSchema } from '@/mcp-server/tools/device-state.js';
 import {
   autoSavePreview,
   buildContactSheet,
@@ -31,6 +32,7 @@ import {
   FONT_VARIANTS,
   type FontVariant,
   fallbackGlyphNotice,
+  fitTextWidth,
   type LayoutEntry,
   missingGlyphs,
   renderAutoFitText,
@@ -164,7 +166,9 @@ export const pixooDisplayText = tool('pixoo_display_text', {
       theme: z
         .enum(['midnight', 'ember', 'claude', 'ice', 'neon', 'forest', 'mono'])
         .optional()
-        .describe('Named scene theme — sets background gradient and default text palette.'),
+        .describe(
+          'Named scene theme. Override its background with background and its text palette with style.color or style.palette. An explicit palette takes precedence over color.',
+        ),
       background: z
         .union([
           z.string().describe('Solid CSS hex color.'),
@@ -182,12 +186,12 @@ export const pixooDisplayText = tool('pixoo_display_text', {
         ])
         .optional()
         .describe('Background color or gradient. Overrides theme background when set.'),
-      style: StyleSchema.optional().describe('Text style: palette, shadow, outline, scale.'),
+      style: StyleSchema.optional().describe('Text style: color, palette, shadow, outline, scale.'),
       font: z
         .enum(FONT_VARIANTS)
         .optional()
         .describe(
-          'Font variant, used as given — text too wide for it overflows rather than switching font: standard (5×7) or compact (3×5), each printable ASCII plus ° ← ↑ → ↓ ▲ ▼ ♥ · …; or numerals (11×18 digits for clocks and readouts), which draws only 0–9, space, and : . - + / % ° ?, so text holding any other character is rejected. Omitted, single-line text tries standard and falls back to compact when standard overflows; multi-line text uses standard.',
+          'An explicit font stays fixed. Standard (5×7) and compact (3×5) draw printable ASCII plus ° ← ↑ → ↓ ▲ ▼ ♥ · … . Numerals (11×18 digits for clocks and readouts) accepts only 0–9, space, and : . - + / % ° ?. With font omitted, all lines switch from standard to compact if any line is too wide and every line fits in compact. Multi-line effect "scroll" defaults to standard.',
         ),
       position: z
         .strictObject({
@@ -270,7 +274,7 @@ export const pixooDisplayText = tool('pixoo_display_text', {
             action: z
               .enum(['none', 'shrunk-to-compact', 'scrolling'])
               .describe(
-                'What the renderer did about the width: shrunk-to-compact when single-line text fits only in the compact font; scrolling when the returned frames scroll (effect scroll, or auto on text too wide to fit); none otherwise. A line too wide for the panel that does not scroll reports none with fits false, drawn from x 0 and cut at the right edge.',
+                'Scrolling when the frames scroll, shrunk-to-compact on every line when the block switched fonts, none otherwise. Without scrolling, an over-wide line (or aligned block) starts at x 0 unless a multi-line position.x specifies a number. Check fits for clipping.',
               ),
             font: z.enum(FONT_VARIANTS).optional().describe('Font variant used.'),
             scale: z.number().optional().describe('Scale factor applied.'),
@@ -278,25 +282,7 @@ export const pixooDisplayText = tool('pixoo_display_text', {
           .describe('Layout report entry for one element.'),
       )
       .describe('Layout report: every fit decision the renderer made.'),
-    deviceState: z
-      .object({
-        reachable: z.boolean().describe('True if device responded.'),
-        channel: z.string().optional().describe('Current channel name.'),
-        brightness: z
-          .number()
-          .optional()
-          .describe('Current brightness level (0–100). Absent when device is unreachable.'),
-        screenOn: z
-          .boolean()
-          .optional()
-          .describe('True if screen is on. Absent when device is unreachable.'),
-        clockId: z
-          .number()
-          .optional()
-          .describe('Current clock face ID (faces channel only). Absent on other channels.'),
-      })
-      .optional()
-      .describe('Device state after the push. Absent when push: false.'),
+    deviceState: pushDeviceStateSchema,
     outputFiles: z
       .array(z.string())
       .optional()
@@ -318,7 +304,8 @@ export const pixooDisplayText = tool('pixoo_display_text', {
       code: JsonRpcErrorCode.ServiceUnavailable,
       when: 'Device is not reachable over the network.',
       retryable: true,
-      recovery: 'Check the device is powered on and on the same network. Retry in a few seconds.',
+      recovery:
+        'Check power and network access. If pixoo_discover_devices lists the panel, match PIXOO_HARDWARE to its hardware. Retry in a few seconds.',
       thrownBy: 'service',
     },
     {
@@ -339,7 +326,7 @@ export const pixooDisplayText = tool('pixoo_display_text', {
     {
       reason: 'device_invalid_response',
       code: JsonRpcErrorCode.ServiceUnavailable,
-      when: "Something answered at PIXOO_IP, but its reply was not a Pixoo's (JSON with a numeric error_code).",
+      when: 'The reply at PIXOO_IP lacks a valid Pixoo acknowledgement (numeric error_code, or ReturnCode on hardware 96).',
       retryable: false,
       recovery:
         "Something other than a Pixoo is answering at PIXOO_IP. Run pixoo_discover_devices to find the Pixoo's IP, then set PIXOO_IP to it.",
@@ -384,18 +371,16 @@ export const pixooDisplayText = tool('pixoo_display_text', {
     }
 
     // Resolve style
-    const defaultPalette = input.theme
-      ? (THEMES[input.theme as ThemeName]?.textPalette ?? undefined)
-      : undefined;
-    const defaultShadow = input.theme ? (THEMES[input.theme as ThemeName]?.shadow ?? false) : false;
+    const theme = input.theme ? THEMES[input.theme] : undefined;
 
     const style: TextStyle = {
-      shadow: input.style?.shadow ?? defaultShadow,
+      shadow: input.style?.shadow ?? theme?.shadow ?? false,
     };
     if (input.style?.outline !== undefined) style.outline = input.style.outline;
     if (input.style?.scale !== undefined) style.scale = input.style.scale;
     if (input.style?.color !== undefined) style.color = input.style.color;
-    const resolvedPalette = input.style?.palette ?? defaultPalette;
+    const resolvedPalette =
+      input.style?.palette ?? (style.color === undefined ? theme?.textPalette : undefined);
     if (resolvedPalette !== undefined) style.palette = resolvedPalette;
 
     // Build canvas — catch resolveColor throws from background/style colors
@@ -442,9 +427,18 @@ export const pixooDisplayText = tool('pixoo_display_text', {
         });
       } else {
         // Multi-line: stack lines vertically
-        const fontVariant = input.font ?? 'standard';
-        const font = FONT_FACES[fontVariant];
         const scale = style.scale ?? 1;
+        const {
+          font: fontVariant,
+          widths,
+          action,
+        } = fitTextWidth(
+          lines,
+          size,
+          scale,
+          input.font ?? (input.effect === 'scroll' ? 'standard' : undefined),
+        );
+        const font = FONT_FACES[fontVariant];
         const lineH = font.height * scale + 1;
         const totalH = lines.length * lineH;
         const startY =
@@ -456,16 +450,20 @@ export const pixooDisplayText = tool('pixoo_display_text', {
                 ? input.position.y
                 : Math.floor((size - totalH) / 2);
 
-        const widths = lines.map((line) => measureText(line, { font, scale }));
-        const blockW = Math.max(...widths);
-        const blockX = resolveX(input.position?.x ?? 'center', blockW, size, 0);
+        const blockW = widths.reduce((max, width) => Math.max(max, width), 0);
+        const x = input.position?.x ?? 'center';
+        // Scrolling normalizes all x positions together. Clamping one would shift the others.
+        const scroll = input.effect === 'scroll' || (input.effect === 'auto' && blockW > size);
+        const place = (width: number) =>
+          !scroll && width > size && typeof x !== 'number' ? 0 : resolveX(x, width, size);
+        const blockX = place(blockW);
 
         for (let li = 0; li < lines.length; li++) {
           const lineText = lines[li] ?? '';
           const lineW = widths[li] ?? 0;
           const lineX = input.align
             ? blockX + alignOffset(input.align, blockW, lineW)
-            : resolveX(input.position?.x ?? 'center', lineW, size, 0);
+            : place(lineW);
           const lineY = startY + li * lineH;
           drawStyledText(canvas, lineText, lineX, lineY, style, fontVariant);
           const box = { x: lineX, y: lineY, w: lineW, h: font.height * scale };
@@ -474,7 +472,7 @@ export const pixooDisplayText = tool('pixoo_display_text', {
             type: 'text',
             box,
             fits: boxFits(box, size, size),
-            action: 'none',
+            action,
             font: fontVariant,
             scale,
           });
@@ -561,16 +559,7 @@ export const pixooDisplayText = tool('pixoo_display_text', {
     const lines: string[] = [];
     lines.push(`**Pushed:** ${result.pushed ? 'Yes' : 'No'} | **Frames:** ${result.frames}`);
 
-    if (result.deviceState) {
-      const ds = result.deviceState;
-      lines.push(
-        `**Device:** ${ds.reachable ? 'Reachable' : 'Unreachable'}` +
-          (ds.channel ? ` | Channel: ${ds.channel}` : '') +
-          (ds.brightness !== undefined ? ` | Brightness: ${ds.brightness}` : '') +
-          (ds.screenOn !== undefined ? ` | Screen: ${ds.screenOn ? 'On' : 'Off'}` : '') +
-          (ds.clockId !== undefined ? ` | Clock: ${ds.clockId}` : ''),
-      );
-    }
+    if (result.deviceState) lines.push(formatDeviceState(result.deviceState));
 
     lines.push('\n**Layout:**');
     for (const entry of result.layout) {

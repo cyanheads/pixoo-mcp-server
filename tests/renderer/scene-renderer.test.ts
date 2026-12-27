@@ -25,6 +25,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { type Finish, finishFrame } from '@/renderer/finish.js';
 import { ICON_NAMES } from '@/renderer/icons.js';
 import type { KeyframeEntry } from '@/renderer/keyframes.js';
+import { loadFrames } from '@/renderer/load-frames.js';
 import {
   type AssetCache,
   applyBackground,
@@ -48,6 +49,7 @@ import type { LayoutEntry } from '@/renderer/text-engine.js';
 import { PALETTES, type PaletteName } from '@/renderer/themes.js';
 import { hashOf, inkColors, inkPixels, inkRows, isInk } from '../helpers/canvas-ink.js';
 import {
+  animatedImage,
   expectNamesOnly,
   type ImageSources,
   NOT_IMAGE_REASON,
@@ -58,6 +60,7 @@ import {
 import { trickleRoute } from '../helpers/trickle-body.js';
 
 // The loaders run for real; wrapping them counts how many loads a preload starts.
+vi.mock('@/renderer/load-frames.js', { spy: true });
 vi.mock('@cyanheads/pixoo-toolkit', async (importOriginal) => {
   const toolkit = await importOriginal<typeof import('@cyanheads/pixoo-toolkit')>();
   return {
@@ -84,7 +87,7 @@ function thrownBy(fn: () => unknown): unknown {
 
 /** Asset cache holding one preloaded image for `el`. */
 function imageCache(el: ImageElement, image: Canvas): AssetCache {
-  return { images: new Map([[el, image]]), sprites: new Map() };
+  return { images: new Map([[el, { frames: [image] }]]), sprites: new Map() };
 }
 
 const BLUE = [0, 0, 255] as const;
@@ -301,7 +304,11 @@ describe('renderElement — sparkline', () => {
       },
     ];
     for (const [i, el] of bars.entries()) renderElement(canvas, el, i, 0, 1, emptyCache(), []);
-    expect(hashOf(canvas)).toBe('6bb49d105295ee075f2dbbcb68b174c91ea9925661fb1783c89a44de7c89c542');
+    // Three equal samples share two columns, both at the minimum one-pixel height.
+    expect(canvas.getPixel(0, 21)).toEqual([100, 200, 255]);
+    expect(canvas.getPixel(1, 21)).toEqual([100, 200, 255]);
+    expect(canvas.getPixel(2, 21)).toEqual([0, 0, 0]);
+    expect(hashOf(canvas)).toBe('340c64b6a5c637ac56fa4da1b318d9944b7ff38760c3c20062835df90e561b16');
   });
 });
 
@@ -1045,9 +1052,9 @@ describe('renderScene — a broad scene', () => {
     expect(frames.map(hashOf)).toMatchInlineSnapshot(`
       [
         "98d928476d372d5abe6fd4ae45dabefd7eb227f15882ed6caa05063ae660615d",
-        "cce86fda5de0f5e2083bd0d7b388efd84eba468142200b57b05cb8646b4b0b90",
-        "d5f6e2da2054f11d315082b345b68ae4a55b48f94d0fe36a34eb686d89c6ccac",
-        "eb7572e2f40053e47766cb16b4ae51d4fb069c78a301a782629fab8d27941797",
+        "4dc38b80d69a627317610a8e6c04f334a338ac1b5bab544d79d7aea3ccd43119",
+        "f677da35e1090cc87035b925ca02d7e252f387bdfa34bf14076d617abf7a10fa",
+        "5a376285dd1f4bf564c3c12d00cb46b11aa75ade613e2b2ec1a5ab53b0c92f93",
       ]
     `);
     expect(layoutLines(layoutEntries)).toMatchInlineSnapshot(`
@@ -1741,13 +1748,21 @@ describe('renderElement — blend modes', () => {
         render('multiply'),
       ]);
       let brighter = 0;
+      const violations: number[] = [];
       for (let i = 0; i < normal.buffer.length; i++) {
         if (i % 4 === 3) continue;
-        expect(add.buffer[i]).toBeGreaterThanOrEqual(normal.buffer[i]!);
-        expect(screen.buffer[i]).toBeGreaterThanOrEqual(normal.buffer[i]!);
-        expect(multiply.buffer[i]).toBeLessThanOrEqual(normal.buffer[i]!);
+        const reference = normal.buffer[i]!;
+        if (
+          !(
+            add.buffer[i]! >= reference &&
+            screen.buffer[i]! >= reference &&
+            multiply.buffer[i]! <= reference
+          )
+        )
+          violations.push(i);
         if (add.buffer[i]! > normal.buffer[i]!) brighter++;
       }
+      expect(violations).toEqual([]);
       expect(brighter).toBeGreaterThan(0);
     },
   );
@@ -1982,7 +1997,7 @@ describe('preloadAssets — local paths', () => {
   it('loads a local image file into the cache', async () => {
     const el: ImageElement = { type: 'image', source: redPngPath };
     const cache = await preloadAssets([el], createMockContext(), 64);
-    const image = cache.images.get(el);
+    const image = cache.images.get(el)?.frames[0];
     expect(image).toBeInstanceOf(Canvas);
     expect(image?.getPixelRgba(10, 10)).toEqual([...RED, 255]);
   });
@@ -1992,7 +2007,7 @@ describe('preloadAssets — local paths', () => {
     async (size) => {
       const el: ImageElement = { type: 'image', source: quadrantPngPath };
       const cache = await preloadAssets([el], createMockContext(), size);
-      const image = cache.images.get(el)!;
+      const image = cache.images.get(el)!.frames[0]!;
       expect(image.width).toBe(size);
       expect(image.getPixelRgba(size - 1, size - 1)).toEqual([...YELLOW, 255]);
     },
@@ -2016,7 +2031,7 @@ describe('preloadAssets — local paths', () => {
     ],
     [
       'sprite',
-      'Sprite sheet',
+      'Sprite image',
       (missing: string): SpriteElement => ({ type: 'sprite', path: missing, cols: 4, rows: 4 }),
     ],
   ])(
@@ -2050,7 +2065,7 @@ describe('preloadAssets — local paths', () => {
         expect(err.code).toBe(JsonRpcErrorCode.NotFound);
         expect(err.data).toEqual({ reason: 'asset_not_found', path: url });
         expect(err.message).toBe(
-          `Sprite sheet path "${url}" is a URL; sprite sheets take an absolute local path.`,
+          `Sprite path "${url}" is a URL. Sprites take an absolute local path.`,
         );
         expect(http.calls).toHaveLength(0);
       } finally {
@@ -2104,7 +2119,7 @@ describe('preloadAssets — sources that do not decode', () => {
       const [element, field, label]: [SceneElement, string, string] =
         type === 'image'
           ? [{ type, source: value }, 'source', 'Image source']
-          : [{ type, path: value, cols: 4, rows: 4 }, 'path', 'Sprite sheet'];
+          : [{ type, path: value, cols: 4, rows: 4 }, 'path', 'Sprite image'];
 
       const err = await withServedSources(sources, () =>
         preloadAssets([element], createMockContext(), 64).then(
@@ -2194,7 +2209,7 @@ describe('preloadAssets — remote image cancellation', () => {
         createMockContext({ signal: new AbortController().signal }),
         32,
       );
-      expect(cache.images.get(el)?.getPixelRgba(31, 31)).toEqual([...RED, 255]);
+      expect(cache.images.get(el)?.frames[0]?.getPixelRgba(31, 31)).toEqual([...RED, 255]);
       expect(state.cancelled).toBe(false);
     } finally {
       http.restore();
@@ -2214,6 +2229,7 @@ describe('preloadAssets — an asset shared across elements loads once', () => {
   beforeEach(() => {
     vi.mocked(downsampleSprite).mockClear();
     vi.mocked(loadImage).mockClear();
+    vi.mocked(loadFrames).mockClear();
   });
 
   /** Unhandled rejections raised while `fn` runs, or within a short settle after it. */
@@ -2295,7 +2311,36 @@ describe('preloadAssets — an asset shared across elements loads once', () => {
 
     // A shared canvas holds exactly what the element loads to on its own.
     const alone = await preloadAssets([{ ...inset }], createMockContext(), 64);
-    expect(hashOf(cache.images.get(inset)!)).toBe(hashOf([...alone.images.values()][0]!));
+    expect(hashOf(cache.images.get(inset)!.frames[0]!)).toBe(
+      hashOf([...alone.images.values()][0]!.frames[0]!),
+    );
+  });
+
+  it('shares an animated decode across styles and applies one palette across all frames', async () => {
+    const source = 'https://images.test/animated.png';
+    const bytes = await animatedImage('webp', [150, 150, 150]);
+    const http = createFetchMock([
+      { match: source, respond: () => new Response(new Uint8Array(bytes)) },
+    ]);
+    http.install();
+    try {
+      const plain: ImageElement = { type: 'image', source, w: 8, h: 8 };
+      const finished: ImageElement = { ...plain, finish: { colors: 3, dither: 'none' } };
+      const clones = Array.from({ length: 48 }, (_, dx) => ({ ...finished, dx }));
+      const cache = await preloadAssets([plain, finished, ...clones], createMockContext(), 64, 4);
+      expect(http.calls).toHaveLength(1);
+      expect(vi.mocked(loadFrames)).toHaveBeenCalledTimes(1);
+      for (const clone of clones) expect(cache.images.get(clone)).toBe(cache.images.get(finished));
+      const colors = (el: ImageElement) =>
+        new Set(cache.images.get(el)!.frames.flatMap((frame) => inkColors(frame).map(String)));
+      expect(colors(plain).size).toBeGreaterThan(3);
+      expect(colors(finished).size).toBe(3);
+      const frames = cache.images.get(plain)!.frames;
+      expect(frames[0]).toBe(frames[3]);
+      expect(frames[0]).not.toBe(frames[1]);
+    } finally {
+      http.restore();
+    }
   });
 
   it('elements sharing a source and placement but not a finish share one decode and never a result', async () => {
@@ -2315,18 +2360,20 @@ describe('preloadAssets — an asset shared across elements loads once', () => {
     );
 
     expect(vi.mocked(loadImage)).toHaveBeenCalledTimes(1);
-    const canvases = [plain, black, orange, four].map((el) => cache.images.get(el));
+    const canvases = [plain, black, orange, four].map((el) => cache.images.get(el)?.frames[0]);
     expect(new Set(canvases).size).toBe(4);
     expect(cache.images.get(blackAgain)).toBe(cache.images.get(black));
 
     // The unfinished canvas is exactly the load, untouched by the finishes drawn from it.
     const alone = await preloadAssets([{ ...plain }], createMockContext(), 64);
-    const loaded = [...alone.images.values()][0]!;
-    expect(hashOf(cache.images.get(plain)!)).toBe(hashOf(loaded));
+    const loaded = [...alone.images.values()][0]!.frames[0]!;
+    expect(hashOf(cache.images.get(plain)!.frames[0]!)).toBe(hashOf(loaded));
     // Each finished canvas is its finish applied to that load.
-    expect(hashOf(cache.images.get(black)!)).toBe(hashOf(finishFrame(loaded, toBlack)));
-    expect(hashOf(cache.images.get(orange)!)).toBe(hashOf(finishFrame(loaded, toOrange)));
-    expect(inkColors(cache.images.get(black)!).map(String).sort()).toEqual([
+    expect(hashOf(cache.images.get(black)!.frames[0]!)).toBe(hashOf(finishFrame(loaded, toBlack)));
+    expect(hashOf(cache.images.get(orange)!.frames[0]!)).toBe(
+      hashOf(finishFrame(loaded, toOrange)),
+    );
+    expect(inkColors(cache.images.get(black)!.frames[0]!).map(String).sort()).toEqual([
       '0,0,0',
       '255,255,255',
     ]);
@@ -2446,7 +2493,9 @@ describe('preloadAssets — an asset shared across elements loads once', () => {
         );
         expect(unhandled).toEqual([]);
         expect(http.calls).toHaveLength(1);
-        expect(vi.mocked(loadImage)).toHaveBeenCalledTimes(decodes);
+        // Format detection now rejects malformed bytes before the still loader runs.
+        expect(vi.mocked(loadFrames)).toHaveBeenCalledTimes(decodes);
+        expect(vi.mocked(loadImage)).not.toHaveBeenCalled();
       } finally {
         http.restore();
       }

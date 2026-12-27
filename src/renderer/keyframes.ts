@@ -113,8 +113,10 @@ export function compileEffect(
     case 'blink': {
       const frames: KeyframeEntry[] = [];
       const half = Math.floor(period / 2);
+      const offset = (phase % 1) * period;
       for (let i = 0; i < totalFrames; i++) {
-        frames.push([i, i % period < half]);
+        const position = (i + offset) % period;
+        frames.push([i, (position < 0 ? position + period : position) < half]);
       }
       return { visible: frames };
     }
@@ -154,6 +156,13 @@ export function compileEffect(
     default:
       return {};
   }
+}
+
+/** Stable order preserves jumps expressed as consecutive values at the same index. */
+export function orderedTracks(tracks: KeyframeMap): KeyframeMap {
+  return Object.fromEntries(
+    Object.entries(tracks).map(([key, track]) => [key, track.toSorted(([a], [b]) => a - b)]),
+  );
 }
 
 /** A keyframe's value. */

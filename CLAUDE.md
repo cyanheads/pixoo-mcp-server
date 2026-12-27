@@ -2,9 +2,9 @@
 
 **Server:** pixoo-mcp-server
 **Version:** 1.5.2
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
-**Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0 (protocol revision 2026-07-28 alongside the 2025 era)
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.29`
+**Engines:** Bun ≥1.5.0, Node ≥24.0.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.6.0 (protocol revision 2026-07-28 alongside the 2025 era)
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -18,9 +18,9 @@ Local-network MCP server for Divoom Pixoo LED matrix displays (Pixoo-64 primary;
 **Two distinct layers:**
 
 - **`src/renderer/`** — Pure rendering pipeline with no device dependency. Element renderers, styled-text engine (gradient ramps, shadows, outlines, semantic alignment), theme/palette registry, icon registry, effect compiler (presets → keyframes), keyframe interpolation, preview encoding (PNG/contact-sheet/GIF). Independently unit-testable.
-- **`src/services/pixoo/`** — `PixooService` wraps `@cyanheads/pixoo-toolkit`. Handles lazy init from config, command serialization with min-interval pacing (a cancelled push sends no further device command), `ensureCustomChannel()`, result→error-contract mapping, and device state snapshots.
+- **`src/services/pixoo/`** — `PixooService` wraps `@cyanheads/pixoo-toolkit`. Handles lazy init from config, command serialization with min-interval pacing (a cancelled push sends no further device command), `ensureCustomChannel()`, result→error-contract mapping, and device state snapshots. `device-client.ts` selects the toolkit's port 80 route or the local port 9000 adapter when `PIXOO_HARDWARE=96`. Discovery and clock catalog searches use Divoom's cloud independently of the configured device.
 
-Tools call renderer + service; they don't talk to the toolkit directly.
+Route device commands through `PixooService`. A command acknowledgement and the subsequent read-back are separate outcomes. Preserve `failure.reason` and `failure.message` when unreachable. A channel read can succeed while settings remain unknown. `clockId` is the selected face when reported on any channel. Only pushes supply `previousChannel`, from the first channel read when recognized. Never infer a running device tool, a visible overlay or a restored display from an acknowledgement.
 
 ---
 
@@ -50,7 +50,7 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 - **Need input the caller didn't supply?** `return ctx.requestInput(...)` and read `ctx.inputs` when the handler is re-entered. Never `await` for user input mid-handler. (`ctx.elicit` was removed in the SDK v2 migration.) The server declares `sessionMode: 'stateless'` because no handler does this today — the first one that does changes it to `{ default: 'stateful', require: 'stateful' }` in `src/index.ts`, `.env.example`, the Dockerfile, and the README.
 - **Secrets in env vars only** — never hardcoded.
 - **Cut noise.** Add only what earns its place: no speculative generality, no guards for states the framework already prevents (Zod-validated params, classified errors), no abstraction until a third caller proves it, no option nothing sets.
-- **Every `PixooResult` checked.** No fire-and-forget device calls. `pushed: true` means `error_code: 0` from the device — and past 40 frames, that the device requested the GIF and the whole file was handed to the OS to send (the response's `finish`), since `Device/PlayTFGif` acknowledges before it downloads. That is not confirmed receipt: a GIF smaller than the socket send buffer can finish before the device reads it.
+- **Every `PixooResult` checked.** No fire-and-forget device calls. `pushed: true` means a zero acknowledgement (`error_code`, or `ReturnCode` on hardware 96) — and past 40 frames, that the device requested the GIF and the whole file was handed to the OS to send (the response's `finish`), since `Device/PlayTFGif` acknowledges before it downloads. That is not confirmed receipt: a GIF smaller than the socket send buffer can finish before the device reads it.
 - **Adding an env var requires both files** — `server.json` (`environmentVariables[]`) and `manifest.json` (`mcp_config.env` + `user_config`). `bun run lint:packaging` verifies the names match.
 - **Close the loop on issues.** When implementing work tracked by a GitHub issue, comment on the issue with what landed and close it. Do both — a comment without a close leaves stale issues open; a close without a comment leaves no record of what shipped. The comment is for future readers — state the concrete changes, not the conversation that produced them.
 
@@ -109,7 +109,12 @@ export const pixooDeviceStatusResource = resource('pixoo://device/status', {
   mimeType: 'application/json',
   async handler(_params, ctx) {
     const service = getPixooService();
-    return service.getStatus();
+    const cfg = getServerConfig();
+    return {
+      ...await service.getStatus(ctx, true),
+      displaySize: cfg.pixooSize,
+      configuredIp: cfg.pixooIp ?? null,
+    };
   },
 });
 ```
@@ -124,6 +129,8 @@ import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 
 const ServerConfigSchema = z.object({
   pixooIp: z.string().optional().describe('Device IP on the local network.'),
+  pixooHardware: z.string().trim().regex(/^\d+$/).pipe(z.coerce.number().int().nonnegative()).optional()
+    .describe('Hardware number from discovery. Pixoo-64 hardware 96 uses port 9000.'),
   pixooSize: z.coerce.number()
     .refine((v) => v === 16 || v === 32 || v === 64)
     .default(64).describe('Display size in pixels (16, 32, or 64).'),
@@ -136,6 +143,7 @@ const ServerConfigSchema = z.object({
 export function getServerConfig() {
   return parseEnvConfig(ServerConfigSchema, {
     pixooIp: 'PIXOO_IP',
+    pixooHardware: 'PIXOO_HARDWARE',
     pixooSize: 'PIXOO_SIZE',
     pixooOutputDir: 'PIXOO_OUTPUT_DIR',
     pixooPushMinIntervalMs: 'PIXOO_PUSH_MIN_INTERVAL_MS',
@@ -187,15 +195,18 @@ Pixoo-specific error reasons declared on tools:
 |:-------|:-----|:-----|:------------|
 | `device_unreachable` | `ServiceUnavailable` | Toolkit result kind `network`/`timeout` | `true` |
 | `device_http_error` | `ServiceUnavailable` | Non-2xx from the device's HTTP server | `true` for 408, 429, 500, 502–504; `false` otherwise |
-| `device_rejected` | `ServiceUnavailable` | Firmware returned non-zero `error_code` | — |
-| `device_invalid_response` | `ServiceUnavailable` | Toolkit result kind `response` — the reply at `PIXOO_IP` is not a Pixoo's (not JSON with a numeric `error_code`: an HTML page, an empty body, other JSON) | `false` |
+| `device_rejected` | `ServiceUnavailable` | Firmware returned a nonzero acknowledgement code | — |
+| `device_invalid_response` | `ServiceUnavailable` | Malformed response or missing numeric acknowledgement on the configured route | `false` |
 | `gif_serve_failed` | `ServiceUnavailable` | An animation past 40 frames could not be served: the one-shot listener could not open, its URL ran past 255 bytes, or the device did not request the GIF within 10 s, stalled its transfer for 10 s, or dropped it | — |
-| `no_device_configured` | `InvalidParams` | Device tool called without `PIXOO_IP` | — |
+| `no_device_configured` | `InvalidParams` | Device write requested without `PIXOO_IP` | — |
 | `asset_not_found` | `NotFound` | Image/sprite path or URL unreadable | — |
 | `invalid_image` | `InvalidParams` | Image source or sprite path read but not decodable | — |
 | `invalid_color` | `InvalidParams` | `resolveColor` throw — invalid color name or format | — |
 | `unknown_icon` | `InvalidParams` | Icon name not in registry | — |
-| `discovery_failed` | `ServiceUnavailable` | Divoom cloud unreachable | `true` |
+| `invalid_icon` | `InvalidParams` | Missing or ambiguous icon selection, empty name, invalid custom viewBox or no fillable path | — |
+| `invalid_output_path` | `InvalidParams` | Relative or unnormalized PNG save path | — |
+| `discovery_failed` | `ServiceUnavailable` | Divoom discovery unavailable or invalid | `true` |
+| `catalog_unavailable` | `ServiceUnavailable` | Invalid category list or no readable requested category. Partial results exclude missing categories from `total` and name them in `notice` | `true` |
 | `page_error` | `InvalidParams` | `pixoo_render_html`: the page's `window.render` threw or rejected; the message names the frame | — |
 | `browser_unavailable` | `ConfigurationError` | `pixoo_render_html`: no browser found, `PIXOO_BROWSER_PATH` not an executable file, or the browser failed to start | — |
 | `render_timeout` | `Timeout` | `pixoo_render_html`: the render ran past 30 s (`RENDER_DEADLINE_MS`), or the call was cancelled | — |
@@ -238,6 +249,11 @@ src/
   services/
     pixoo/
       pixoo-service.ts                  # PixooService — toolkit wrapper, pacing, result mapping
+      device-client.ts                  # Toolkit client factory and hardware 96 adapter
+      device-settings.ts                # Device mode values and status failure messages
+      device-action.ts                  # Per-command validation for built-in tools
+      discovery.ts                      # Divoom LAN discovery, including reported hardware
+      clock-catalog.ts                  # Cached categories and clock face pages
       gif-host.ts                       # One-shot node:http listener the device downloads a >40-frame GIF from
     browser/
       browser-renderer.ts               # BrowserRenderer — discovery, launch, per-render isolation, capture (withPage)
@@ -250,6 +266,9 @@ src/
     page-runtime.ts                     # Browser entry for the `pixoo` page global (bundled, never imported; own DOM tsconfig)
     page-scripts.ts                     # Scripts an HTML render injects: virtual clock, panel size, the runtime bundle read from dist/
     scene-renderer.ts                   # Element vocabulary, layout resolver, frame rendering
+    load-frames.ts                      # Shared still and GIF/WebP loading
+    scene-image.ts                      # Sample source delays on the scene clock
+    validate-icons.ts                   # Validate custom paths and viewBoxes before rendering
     keyframes.ts                        # Keyframe interpolation + animation preset compiler
     finish.ts                           # Palette finish (quantize + dither) for one frame, or frames sharing one palette
     preview.ts                          # PNG/contact-sheet/GIF encoding
@@ -259,6 +278,7 @@ src/
     tools/
       asset-source-schema.ts            # Shared image `source` / sprite `path` schemas: absolute path or URL only
       device-push.ts                    # Shared post-render push: preview kept on failure, visibility notice
+      device-state.ts                   # Device read-back schemas and shared formatting
       finish-schema.ts                  # Shared `finish` input schema (colors | palette, plus dither)
     tools/definitions/
       pixoo-display-text.tool.ts
@@ -268,6 +288,8 @@ src/
       pixoo-overlay-text.tool.ts
       pixoo-control-device.tool.ts
       pixoo-discover-devices.tool.ts
+      pixoo-list-clock-faces.tool.ts
+      pixoo-run-device-tool.tool.ts
       pixoo-design-brief.tool.ts
     resources/definitions/
       pixoo-device-status.resource.ts
@@ -374,11 +396,11 @@ Available skills:
 | `bun run audit:fix` | `bun audit fix` — upgrade vulnerable packages to the lowest safe version within existing ranges (`--dry-run` previews, `--latest` rewrites ranges). First response when `devcheck` flags a transitive advisory; then `bun update <name>`, then `bun dedupe` |
 | `bun run audit:refresh` | Delete `bun.lock` and reinstall. Last resort after `audit:fix`, `bun update <name>`, and `bun dedupe` — re-resolves every ranged dep (the framework pin included) and rewrites the lockfile as `lockfileVersion: 2` |
 | `bun run lint:mcp` | Run the MCP definition linter standalone (rule catalog: `api-linter` skill) |
-| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, MCPB `user_config` wiring, `.mcpbignore` coverage, plugin manifests, manifest and README version parity, Dockerfile build platform, the published `skills/` tree (run by devcheck) |
+| `bun run lint:packaging` | Packaging surface checks — `package.json` `author`, `server.json`/`manifest.json` env-var parity, MCPB `user_config` wiring, `.mcpbignore` coverage, plugin manifests, manifest and README version parity, Dockerfile build platform, the published `skills/` tree, one `@opentelemetry/api` version for the framework and the OTel SDK (run by devcheck) |
 | `bun run list-skills` | Print the skill registry |
 | `bun run tree` | Generate directory structure doc |
 | `bun run format` | Auto-fix formatting (safe fixes only) |
-| `bun run format:unsafe` | Also apply Biome's unsafe autofixes — review the diff |
+| `bun run format:unsafe` | Also apply Biome's unsafe autofixes — review the diff for behavior changes |
 | `bun run test` | Run tests (Vitest — use `bun run test`, not `bun test`). Launches no browser |
 | `bun run test:browser` | Gated suite in `tests/browser/` on a real headless browser; set `PIXOO_TEST_BROWSER_PATH` to a `chrome-headless-shell` executable (the script sets `PIXOO_BROWSER_SUITE=1`) |
 | `bun run start:stdio` | Production mode (stdio) |

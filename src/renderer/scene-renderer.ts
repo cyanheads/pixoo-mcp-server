@@ -3,6 +3,7 @@
  * @module renderer/scene-renderer
  */
 
+import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { invalidParams, type McpError, notFound } from '@cyanheads/mcp-ts-core/errors';
@@ -12,25 +13,29 @@ import {
   downsampleSprite,
   drawText,
   FONT_3x5,
+  type LoadedAnimation,
   lerpColor,
-  loadImage,
   measureText,
   type PixooSize,
   type RGB,
   renderSprite,
   resolveColor,
 } from '@cyanheads/pixoo-toolkit';
-import { type Finish, finishFrame } from './finish.js';
+import { type Finish, finishFrames } from './finish.js';
 import { drawPlacedIcon } from './icon-draw.js';
 import { ICONS, type IconPaths } from './icons.js';
 import {
   compileEffect,
+  drawsOnFrame,
   type EffectName,
   getKeyframeValue,
   interpolateColorKeyframe,
   type KeyframeMap,
+  orderedTracks,
 } from './keyframes.js';
+import { loadFrames, MAX_FRAMES } from './load-frames.js';
 import { fetchRemoteImageBytes, isRemoteSource } from './remote-image.js';
+import { type SceneImage, sceneImage } from './scene-image.js';
 import {
   boxFits,
   drawPlacedText,
@@ -162,6 +167,8 @@ export interface SparklineElement extends BaseElement {
   data: number[];
   h: number;
   kind?: 'line' | 'bar';
+  max?: number;
+  min?: number;
   type: 'sparkline';
   w: number;
   x: number;
@@ -233,7 +240,7 @@ type SpriteSheet = Awaited<ReturnType<typeof downsampleSprite>>;
  * a source, all of those, and a finish. Sprites are keyed by {@link spriteKey}.
  */
 export interface AssetCache {
-  images: Map<ImageElement, Canvas>;
+  images: Map<ImageElement, SceneImage>;
   sprites: Map<string, SpriteSheet>;
 }
 
@@ -278,7 +285,7 @@ export function decodeFailureMessage(label: string, source: string, err: unknown
  */
 function undecodableAsset(el: ImageElement | SpriteElement, err: unknown): McpError {
   const [label, field, value] =
-    el.type === 'image' ? ['Image source', 'source', el.source] : ['Sprite sheet', 'path', el.path];
+    el.type === 'image' ? ['Image source', 'source', el.source] : ['Sprite image', 'path', el.path];
   return invalidParams(
     decodeFailureMessage(label, value, err),
     { reason: 'invalid_image', [field]: value },
@@ -302,12 +309,12 @@ async function readImageSource(source: string, ctx: Context): Promise<string | U
  */
 async function loadSpriteSheet(el: SpriteElement): Promise<SpriteSheet> {
   if (isRemoteSource(el.path)) {
-    throw notFound(
-      `Sprite sheet path "${el.path}" is a URL; sprite sheets take an absolute local path.`,
-      { reason: 'asset_not_found', path: el.path },
-    );
+    throw notFound(`Sprite path "${el.path}" is a URL. Sprites take an absolute local path.`, {
+      reason: 'asset_not_found',
+      path: el.path,
+    });
   }
-  await assertReadableAsset(el.path, 'Sprite sheet');
+  await assertReadableAsset(el.path, 'Sprite image');
   return downsampleSprite(el.path, el.cols, el.rows).catch((err: unknown) => {
     throw undecodableAsset(el, err);
   });
@@ -336,8 +343,8 @@ function loadOnce<T>(
  *
  * Each distinct load runs once per call, however many elements share it: a URL is
  * fetched once, a sprite sheet decodes once per grid, and an image decodes once per
- * placement — source, fit, kernel, position, and size, all of which `loadImage` bakes
- * into its canvas. `loadImage` decodes and places in one call, so a source placed two
+ * placement — source, fit, kernel, position, and size, all of which `loadFrames` bakes
+ * into its canvases. The toolkit decodes and places in one call, so a source placed two
  * ways decodes twice. An image's `finish` runs once per placement and finish, on the
  * placement's canvas, which it never mutates: elements differing only in `finish` share
  * the decode and nothing after it.
@@ -356,47 +363,64 @@ export async function preloadAssets(
   elements: SceneElement[],
   ctx: Context,
   size: PixooSize,
+  frameCount = 1,
+  speedMs = 150,
 ): Promise<AssetCache> {
   const cache: AssetCache = { images: new Map(), sprites: new Map() };
   const sourceLoads = new Map<string, Promise<string | Uint8Array>>();
-  const imageLoads = new Map<string, Promise<Canvas>>();
+  const imageLoads = new Map<string, Promise<LoadedAnimation>>();
+  const placements = new Map<string, Promise<SceneImage>>();
   const sheetLoads = new Map<string, Promise<SpriteSheet>>();
 
-  await Promise.all(
-    elements.map(async (el) => {
-      if (el.type === 'image') {
-        const placement: Parameters<typeof loadImage>[1] = {
-          size,
-          fit: el.fit ?? 'contain',
-          kernel: el.kernel ?? 'nearest',
-          x: typeof el.x === 'number' ? el.x : 0,
-          y: typeof el.y === 'number' ? el.y : 0,
-        };
-        if (el.w !== undefined) placement.width = el.w;
-        if (el.h !== undefined) placement.height = el.h;
-        const placed = JSON.stringify([el.source, placement]);
-        const load = () =>
-          loadOnce(imageLoads, placed, async () => {
-            const image = await loadOnce(sourceLoads, el.source, () =>
-              readImageSource(el.source, ctx),
-            );
-            return loadImage(image, placement).catch((err: unknown) => {
-              throw undecodableAsset(el, err);
+  // Each animation decodes a stack of full-size pages before sampling. Bound simultaneous stacks.
+  const concurrency = 4;
+  const assets = elements.filter((el) => el.type === 'image' || el.type === 'sprite');
+  for (let start = 0; start < assets.length; start += concurrency) {
+    ctx.signal.throwIfAborted();
+    await Promise.all(
+      assets.slice(start, start + concurrency).map(async (el) => {
+        if (el.type === 'image') {
+          const placement: Parameters<typeof loadFrames>[1] = {
+            size,
+            fit: el.fit ?? 'contain',
+            kernel: el.kernel ?? 'nearest',
+            x: typeof el.x === 'number' ? el.x : 0,
+            y: typeof el.y === 'number' ? el.y : 0,
+          };
+          if (el.w !== undefined) placement.width = el.w;
+          if (el.h !== undefined) placement.height = el.h;
+          const placed = JSON.stringify([el.source, placement]);
+          const load = () =>
+            loadOnce(imageLoads, placed, async () => {
+              const image = await loadOnce(sourceLoads, el.source, () =>
+                readImageSource(el.source, ctx),
+              );
+              ctx.signal.throwIfAborted();
+              return loadFrames(image, placement, frameCount === 1 ? 1 : MAX_FRAMES).catch(
+                (err: unknown) => {
+                  ctx.signal.throwIfAborted();
+                  throw undecodableAsset(el, err);
+                },
+              );
             });
-          });
-        const { finish } = el;
-        const canvas = await (finish
-          ? loadOnce(imageLoads, JSON.stringify([el.source, placement, finish]), async () =>
-              finishFrame(await load(), finish),
-            )
-          : load());
-        cache.images.set(el, canvas);
-      } else if (el.type === 'sprite') {
-        const key = spriteKey(el);
-        cache.sprites.set(key, await loadOnce(sheetLoads, key, () => loadSpriteSheet(el)));
-      }
-    }),
-  );
+          const { finish } = el;
+          const key = finish ? JSON.stringify([el.source, placement, finish]) : placed;
+          cache.images.set(
+            el,
+            await loadOnce(placements, key, async () => {
+              const loaded = await load();
+              ctx.signal.throwIfAborted();
+              const frames = finish ? finishFrames(loaded.frames, finish) : loaded.frames;
+              return sceneImage({ ...loaded, frames }, frameCount, speedMs);
+            }),
+          );
+        } else {
+          const key = spriteKey(el);
+          cache.sprites.set(key, await loadOnce(sheetLoads, key, () => loadSpriteSheet(el)));
+        }
+      }),
+    );
+  }
 
   return cache;
 }
@@ -751,14 +775,23 @@ export function renderElement(
         }
       }
 
+      let box = { x, y, w: el.w, h: el.h };
       if (el.label) {
-        const labelX =
-          x + Math.floor(el.w / 2) - Math.floor(measureText(el.label, { font: FONT_3x5 }) / 2);
+        const width = measureText(el.label, { font: FONT_3x5 });
+        const labelX = x + Math.floor(el.w / 2) - Math.floor(width / 2);
         const labelY = y + Math.floor((el.h - FONT_3x5.height) / 2);
         drawText(target, el.label, labelX, labelY, [200, 200, 200], { font: FONT_3x5 });
+        const left = Math.min(x, labelX);
+        const top = Math.min(y, labelY);
+        box = {
+          x: left,
+          y: top,
+          w: Math.max(x + el.w, labelX + width) - left,
+          h: Math.max(y + el.h, labelY + FONT_3x5.height) - top,
+        };
       }
 
-      layoutEntries.push(placedEntry(elIdx, 'progress', { x, y, w: el.w, h: el.h }, canvas));
+      layoutEntries.push(placedEntry(elIdx, 'progress', box, canvas));
       break;
     }
 
@@ -768,24 +801,31 @@ export function renderElement(
       const data = el.data;
       if (data.length < 2) break;
 
-      const min_ = Math.min(...data);
-      const max_ = Math.max(...data);
-      const range = max_ - min_ || 1;
+      const low = el.min ?? data.reduce((a, b) => Math.min(a, b));
+      const high = el.max ?? data.reduce((a, b) => Math.max(a, b));
+      const fraction = (v: number) => {
+        if (high <= low) return el.max === undefined ? 0 : 1;
+        if (v <= low) return 0;
+        if (v >= high) return 1;
+        const span = high - low;
+        return Number.isFinite(span) ? (v - low) / span : (v / 2 - low / 2) / (high / 2 - low / 2);
+      };
       const colorSpec = keyframedColor ?? el.color;
       const color = colorSpec ? resolveColor(colorSpec) : ([100, 200, 255] as RGB);
 
       if (el.kind === 'bar') {
-        const barW = Math.max(1, Math.floor(el.w / data.length));
-        for (let i = 0; i < data.length; i++) {
-          const v = data[i] ?? 0;
-          const h = Math.max(1, Math.round(((v - min_) / range) * el.h));
-          target.fillRect(x + i * barW, y + el.h - h, barW - 1, h, color);
+        const gap = el.w >= 2 * data.length ? 1 : 0;
+        for (const [i, value] of data.entries()) {
+          const left = Math.floor((i * el.w) / data.length);
+          const right = Math.floor(((i + 1) * el.w) / data.length);
+          const h = Math.max(1, Math.round(fraction(value) * el.h));
+          target.fillRect(x + left, y + el.h - h, Math.max(1, right - left - gap), h, color);
         }
       } else {
         // Scaled over w − 1 and h − 1, so the line fills exactly its w × h box.
         const stepX = (el.w - 1) / (data.length - 1);
         const bottom = y + el.h - 1;
-        const rowOf = (v: number) => bottom - Math.round(((v - min_) / range) * (el.h - 1));
+        const rowOf = (v: number) => bottom - Math.round(fraction(v) * (el.h - 1));
         for (let i = 0; i < data.length - 1; i++) {
           const x0 = Math.round(x + i * stepX);
           const y0 = rowOf(data[i] ?? 0);
@@ -809,7 +849,8 @@ export function renderElement(
           const ch = rowStr[col];
           if (!ch || ch === ' ' || ch === '.') continue;
           const palIdx = Number.parseInt(ch, 16);
-          const colorStr = el.palette[palIdx] ?? '#ffffff';
+          const colorStr: string | undefined = el.palette[palIdx];
+          assert(colorStr !== undefined, 'Missing bitmap palette entry');
           target.setPixel(x + col, y + row, resolveColor(colorStr));
         }
       }
@@ -843,9 +884,11 @@ export function renderElement(
     }
 
     case 'image': {
-      const cachedCanvas = assets.images.get(el);
-      if (cachedCanvas) {
-        target.blit(cachedCanvas, dx, dy);
+      const image = assets.images.get(el);
+      if (image) {
+        const frame = image.frames[image.frames.length === 1 ? 0 : frameIdx];
+        assert(frame, 'Missing sampled scene frame');
+        target.blit(frame, dx, dy);
       }
       const box = {
         x: (el.x ?? 0) + dx,
@@ -920,26 +963,64 @@ export async function renderScene(
   frameCount: number,
   ctx: Context,
   size: PixooSize = 64,
-): Promise<{ frames: Canvas[]; layoutEntries: SceneLayoutEntry[] }> {
-  const assets = await preloadAssets(elements, ctx, size);
-  const allLayoutEntries: SceneLayoutEntry[] = [];
+  speedMs = 150,
+): Promise<{ frames: Canvas[]; layoutEntries: SceneLayoutEntry[]; notices: string[] }> {
+  const prepared = elements.map((el, index) => {
+    if (el.animate) return { ...el, animate: orderedTracks(el.animate) };
+    if (el.effect)
+      return { ...el, animate: compileEffect(el.effect.name, el.effect, frameCount, index) };
+    return el;
+  });
+  const assets = await preloadAssets(prepared, ctx, size, frameCount, speedMs);
+  const firstDraw = new Map<number, SceneLayoutEntry>();
   const frames: Canvas[] = [];
 
   for (let i = 0; i < frameCount; i++) {
+    ctx.signal.throwIfAborted();
     const { canvas, layoutEntries } = renderFrame(
       i,
       frameCount,
       background,
-      elements,
+      prepared,
       assets,
       size,
     );
     frames.push(canvas);
-    // Only collect layout entries from frame 0 to avoid duplicates
-    if (i === 0) {
-      allLayoutEntries.push(...layoutEntries);
+    for (const entry of layoutEntries) {
+      const index = entry.element;
+      if (firstDraw.has(index)) continue;
+      const element = prepared[index];
+      assert(element, 'Missing scene element for layout entry');
+      if (drawsOnFrame(element, index, i, frameCount)) firstDraw.set(index, entry);
     }
   }
 
-  return { frames, layoutEntries: allLayoutEntries };
+  const notices: string[] = [];
+  for (const [index, el] of prepared.entries()) {
+    if (el.type === 'image') {
+      const notice = assets.images.get(el)?.notice;
+      if (notice) notices.push(`Image element ${index} ${notice}`);
+    }
+    if (el.type === 'sparkline' && (el.min !== undefined || el.max !== undefined)) {
+      let count = 0;
+      for (const v of el.data) {
+        if ((el.min !== undefined && v < el.min) || (el.max !== undefined && v > el.max)) count++;
+      }
+      if (count)
+        notices.push(
+          `Sparkline element ${index} clamped ${count} value${count === 1 ? '' : 's'} to the chart range.`,
+        );
+    }
+  }
+  if (frameCount > 1 && firstDraw.size < prepared.length) {
+    const hidden = prepared.flatMap((el, i) =>
+      firstDraw.has(i) ? [] : [`element ${i} (${el.type})`],
+    );
+    notices.push(`Never drawn in this scene: ${hidden.join(', ')}. Check visibility and opacity.`);
+  }
+  return {
+    frames,
+    layoutEntries: [...firstDraw.values()].sort((a, b) => a.element - b.element),
+    notices,
+  };
 }

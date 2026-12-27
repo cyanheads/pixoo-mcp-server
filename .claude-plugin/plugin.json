@@ -36,6 +36,13 @@
       "required": false,
       "default": ""
     },
+    "pixoo_hardware": {
+      "type": "string",
+      "title": "Pixoo Hardware Version",
+      "description": "Hardware number from pixoo_discover_devices. Set 96 for a Pixoo-64 that uses port 9000. Leave blank for the standard route.",
+      "required": false,
+      "default": ""
+    },
     "pixoo_size": {
       "type": "string",
       "title": "Pixoo Display Size",
@@ -58,6 +65,7 @@
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
         "PIXOO_IP": "${user_config.pixoo_ip}",
+        "PIXOO_HARDWARE": "${user_config.pixoo_hardware}",
         "PIXOO_SIZE": "${user_config.pixoo_size}",
         "PIXOO_BROWSER_PATH": "${user_config.pixoo_browser_path}"
       }

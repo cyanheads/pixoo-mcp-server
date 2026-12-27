@@ -7,12 +7,14 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import type { PixooResult } from '@cyanheads/pixoo-toolkit';
+import { formatFailure, statusSchema } from '@/mcp-server/tools/device-state.js';
+import { HOUR_FORMATS, ROTATIONS, TEMPERATURE_UNITS } from '@/services/pixoo/device-settings.js';
 import { getPixooService } from '@/services/pixoo/pixoo-service.js';
 
 export const pixooControlDevice = tool('pixoo_control_device', {
   title: 'pixoo_control_device',
   description:
-    'Read or change device state: brightness (0–100), screen on/off, channel, or clock face. Call with no params to read current state only. Supply any params to apply changes before reading back state. Use pixoo_discover_devices first if PIXOO_IP is not yet configured.',
+    'Read state with no arguments or set brightness, screen, channel, clock face, hour format, temperature unit, rotation and mirroring before reading back. See applied and notice for setter results. If unreachable, failure explains the status read. Use pixoo_discover_devices to find the panel before setting PIXOO_IP.',
   annotations: { idempotentHint: true, destructiveHint: false },
 
   input: z.object({
@@ -33,31 +35,14 @@ export const pixooControlDevice = tool('pixoo_control_device', {
       .int()
       .min(0)
       .optional()
-      .describe('Select a clock face by ID (channel must be faces).'),
+      .describe('Select a clock face by ID from pixoo_list_clock_faces (channel must be faces).'),
+    hourFormat: statusSchema.shape.hourFormat,
+    temperatureUnit: statusSchema.shape.temperatureUnit,
+    rotation: statusSchema.shape.rotation,
+    mirror: statusSchema.shape.mirror,
   }),
 
-  output: z.object({
-    reachable: z.boolean().describe('True if device responded to the status read.'),
-    channel: z
-      .string()
-      .optional()
-      .describe(
-        'Current channel name (faces, cloud, visualizer, or custom). Absent when device is unreachable.',
-      ),
-    brightness: z
-      .number()
-      .optional()
-      .describe('Current brightness level (0–100). Absent when device is unreachable.'),
-    screenOn: z
-      .boolean()
-      .optional()
-      .describe('True if the screen is on. Absent when device is unreachable.'),
-    clockId: z
-      .number()
-      .optional()
-      .describe(
-        'Current clock face ID (faces channel only). Absent on other channels or when device is unreachable.',
-      ),
+  output: statusSchema.extend({
     applied: z
       .array(z.string())
       .describe(
@@ -109,20 +94,34 @@ export const pixooControlDevice = tool('pixoo_control_device', {
       record(`clockFace:${input.clockFaceId}`, await svc.setClock(input.clockFaceId, ctx));
     }
 
+    if (input.hourFormat !== undefined)
+      record(
+        `hourFormat:${input.hourFormat}`,
+        await svc.setMode('Device/SetTime24Flag', HOUR_FORMATS.indexOf(input.hourFormat), ctx),
+      );
+    if (input.temperatureUnit !== undefined)
+      record(
+        `temperatureUnit:${input.temperatureUnit}`,
+        await svc.setMode(
+          'Device/SetDisTempMode',
+          TEMPERATURE_UNITS.indexOf(input.temperatureUnit),
+          ctx,
+        ),
+      );
+    if (input.rotation !== undefined)
+      record(
+        `rotation:${input.rotation}`,
+        await svc.setMode('Device/SetScreenRotationAngle', ROTATIONS.indexOf(input.rotation), ctx),
+      );
+    if (input.mirror !== undefined)
+      record(
+        `mirror:${input.mirror}`,
+        await svc.setMode('Device/SetMirrorMode', Number(input.mirror), ctx),
+      );
+
     // ctx.enrich.notice is last-wins, so every failure goes out in one call.
     if (failed.length > 0) ctx.enrich.notice(failed.join('; '));
-
-    // Read current state
-    const state = await svc.getStatus(ctx);
-
-    return {
-      reachable: state.reachable,
-      channel: state.channel,
-      brightness: state.brightness,
-      screenOn: state.screenOn,
-      clockId: state.clockId,
-      applied,
-    };
+    return { ...(await svc.getStatus(ctx, true)), applied };
   },
 
   format: (result) => {
@@ -133,6 +132,12 @@ export const pixooControlDevice = tool('pixoo_control_device', {
     if (result.brightness !== undefined) lines.push(`Brightness: ${result.brightness}`);
     if (result.screenOn !== undefined) lines.push(`Screen: ${result.screenOn ? 'On' : 'Off'}`);
     if (result.clockId !== undefined) lines.push(`Clock Face: ${result.clockId}`);
+    if (result.failure) lines.push(formatFailure(result.failure));
+    if (result.hourFormat !== undefined) lines.push(`Hour format: ${result.hourFormat}`);
+    if (result.temperatureUnit !== undefined)
+      lines.push(`Temperature unit: ${result.temperatureUnit}`);
+    if (result.rotation !== undefined) lines.push(`Rotation: ${result.rotation}°`);
+    if (result.mirror !== undefined) lines.push(`Mirror: ${result.mirror}`);
     if (result.applied.length > 0) {
       lines.push(`\nApplied: ${result.applied.join(', ')}`);
     }

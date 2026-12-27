@@ -15,7 +15,14 @@ import {
   getContentBlocks,
   runToolContract,
 } from '@cyanheads/mcp-ts-core/testing';
-import { Canvas, canvasToPng, loadAnimation, loadImage, savePng } from '@cyanheads/pixoo-toolkit';
+import {
+  Canvas,
+  canvasToPng,
+  encodeAnimationGif,
+  loadAnimation,
+  loadImage,
+  savePng,
+} from '@cyanheads/pixoo-toolkit';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetServerConfig } from '@/config/server-config.js';
@@ -1221,25 +1228,23 @@ describe('pixooPushImage', () => {
 });
 
 /**
- * An `n`-frame 64-px GIF at 100 ms per frame. Every frame holds a 4,096-color gradient
- * whose blue channel shifts from frame to frame, so the frames share few colors.
+ * Shift a full 256-entry GIF palette on each frame. Building the indexed
+ * gradient directly avoids asking libvips to quantize 800 large palettes
+ * before the decoder and shared-palette tests can even start.
  */
-async function gradientGif(n: number): Promise<Uint8Array> {
-  const side = 64;
-  const raw = Buffer.alloc(side * side * 4 * n);
-  for (let k = 0; k < n; k++) {
-    for (let p = 0; p < side * side; p++) {
-      const i = (k * side * side + p) * 4;
-      raw[i] = (p % side) * 4;
-      raw[i + 1] = Math.floor(p / side) * 4;
-      raw[i + 2] = (k * 53) & 255;
-      raw[i + 3] = 255;
+function gradientGif(n: number): Uint8Array {
+  const frames = Array.from({ length: n }, (_, k) => {
+    const frame = new Canvas(64);
+    for (let p = 0; p < 64 * 64; p++) {
+      const i = p * 4;
+      frame.buffer[i] = ((p % 64) >> 2) * 16;
+      frame.buffer[i + 1] = (p >> 8) * 16;
+      frame.buffer[i + 2] = (k * 53) & 255;
+      frame.buffer[i + 3] = 255;
     }
-  }
-  const gif = sharp(raw, {
-    raw: { width: side, height: side * n, channels: 4, pageHeight: side },
-  }).gif({ delay: Array(n).fill(100), loop: 0, effort: 1 });
-  return new Uint8Array(await gif.toBuffer());
+    return frame;
+  });
+  return encodeAnimationGif(frames, 100, 1);
 }
 
 /** Frame count, frame size, and distinct opaque colors across every frame of a GIF. */
@@ -1263,8 +1268,8 @@ describe('pixooPushImage — maxFrames', () => {
     dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pixoo-push-maxframes-'));
     gif50 = path.join(dir, 'fifty.gif');
     gif800 = path.join(dir, 'eight-hundred.gif');
-    await fs.writeFile(gif50, await gradientGif(50));
-    await fs.writeFile(gif800, await gradientGif(800));
+    await fs.writeFile(gif50, gradientGif(50));
+    await fs.writeFile(gif800, gradientGif(800));
   }, 60_000);
 
   afterAll(async () => {

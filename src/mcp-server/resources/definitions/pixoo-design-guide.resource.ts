@@ -93,7 +93,7 @@ Effects and keyframe tracks move only across 2 or more frames. \`pixoo_compose_s
 - **Minimum 2×2 for any recognizable feature** — eyes, buttons, icons
 - **45-degree diagonals staircase** at scale 1. Scale 2 softens this. Plan for hard edges.
 - **Use bitmap elements** for custom art with full palette control
-- **Use sprite elements** for character sprites from PNG source files
+- **Use sprite elements** for a two-color reduction of one image. Set cols and rows to the output grid size. Use image for full color or animated GIF and WebP sources.
 - **Transparent backgrounds** on source PNGs allow clean compositing over scene backgrounds
 
 ## Push Pacing
@@ -108,7 +108,7 @@ Effects and keyframe tracks move only across 2 or more frames. \`pixoo_compose_s
 - **Channel must be Custom** to display pushed content. The server auto-switches when pushing.
 - **A push the panel won't show** — screen off, brightness 10 or lower, or still off Custom after a failed switch — succeeds with a notice naming the pixoo_control_device call that fixes it.
 - **getConfig() omits SelectIndex** on current Pixoo-64 firmware — use getChannel() for reliable channel reads
-- **Text overlays (pixoo_overlay_text)** persist across channel switches until explicitly cleared
+- **Overlays (pixoo_overlay_text)** need a pushed render on the custom channel. The panel supplies the time, date and weather. After a channel change, check the display before assuming the overlay survived. Clear removes all text and display-list overlays, regardless of ID.
 - **Discovery requires internet** — Divoom cloud endpoint even for local device control
 - **Dark and mid levels render darker than on a monitor** — on a Pixoo-64 at brightness 100, channel levels 0–4 stay dark, and mid-levels render darker than on an sRGB monitor, shifting muted warm colors toward red (\`#D97757\` reads red). Previews show the sRGB values pushed, not the panel's response.
 `;

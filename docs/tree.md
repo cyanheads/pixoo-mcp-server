@@ -1,6 +1,6 @@
 # pixoo-mcp-server - Directory Structure
 
-Generated on: 2026-12-26 00:44:43
+Generated on: 2026-12-27 15:18:56
 
 ```text
 pixoo-mcp-server/
@@ -140,7 +140,6 @@ pixoo-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -164,30 +163,41 @@ pixoo-mcp-server/
 │   │       │   ├── pixoo-design-brief.tool.ts
 │   │       │   ├── pixoo-discover-devices.tool.ts
 │   │       │   ├── pixoo-display-text.tool.ts
+│   │       │   ├── pixoo-list-clock-faces.tool.ts
 │   │       │   ├── pixoo-overlay-text.tool.ts
 │   │       │   ├── pixoo-push-image.tool.ts
-│   │       │   └── pixoo-render-html.tool.ts
+│   │       │   ├── pixoo-render-html.tool.ts
+│   │       │   └── pixoo-run-device-tool.tool.ts
 │   │       ├── asset-source-schema.ts
 │   │       ├── device-push.ts
+│   │       ├── device-state.ts
 │   │       └── finish-schema.ts
 │   ├── renderer/
 │   │   ├── finish.ts
 │   │   ├── icon-draw.ts
 │   │   ├── icons.ts
 │   │   ├── keyframes.ts
+│   │   ├── load-frames.ts
 │   │   ├── page-runtime.ts
 │   │   ├── page-scripts.ts
 │   │   ├── preview.ts
 │   │   ├── remote-image.ts
+│   │   ├── scene-image.ts
 │   │   ├── scene-renderer.ts
 │   │   ├── text-engine.ts
 │   │   ├── themes.ts
+│   │   ├── validate-icons.ts
 │   │   └── virtual-clock.ts
 │   ├── services/
 │   │   ├── browser/
 │   │   │   ├── browser-renderer.ts
 │   │   │   └── cdp-pipe.ts
 │   │   └── pixoo/
+│   │       ├── clock-catalog.ts
+│   │       ├── device-action.ts
+│   │       ├── device-client.ts
+│   │       ├── device-settings.ts
+│   │       ├── discovery.ts
 │   │       ├── gif-host.ts
 │   │       └── pixoo-service.ts
 │   └── index.ts
@@ -251,10 +261,12 @@ pixoo-mcp-server/
 │   │   │   └── fake-cdp-endpoint.ts
 │   │   └── pixoo/
 │   │       ├── gif-host.test.ts
+│   │       ├── hardware.test.ts
 │   │       └── pixoo-service.test.ts
 │   ├── setup/
 │   │   └── isolate-tmpdir.ts
 │   ├── tools/
+│   │   ├── device-commands.test.ts
 │   │   ├── pixoo-compose-scene.input-schema.test.ts
 │   │   ├── pixoo-compose-scene.tool.test.ts
 │   │   ├── pixoo-control-device.tool.test.ts
@@ -262,10 +274,14 @@ pixoo-mcp-server/
 │   │   ├── pixoo-discover-devices.tool.test.ts
 │   │   ├── pixoo-display-text.input-schema.test.ts
 │   │   ├── pixoo-display-text.tool.test.ts
+│   │   ├── pixoo-list-clock-faces.tool.test.ts
 │   │   ├── pixoo-overlay-text.tool.test.ts
 │   │   ├── pixoo-push-image.tool.test.ts
 │   │   ├── pixoo-render-html.tool.test.ts
-│   │   └── push-tools.post-push.test.ts
+│   │   ├── pixoo-run-device-tool.tool.test.ts
+│   │   ├── push-tools.post-push.test.ts
+│   │   ├── scene-animation.test.ts
+│   │   └── scene-icons.test.ts
 │   ├── index.html-flag.test.ts
 │   └── index.session-mode.test.ts
 ├── .dockerignore

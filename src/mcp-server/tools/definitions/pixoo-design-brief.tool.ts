@@ -7,13 +7,14 @@ import { nextToolSuggestionsSchema, tool, z } from '@cyanheads/mcp-ts-core';
 import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { getServerConfig, type ServerConfig } from '@/config/server-config.js';
 import { DIM_BRIGHTNESS } from '@/mcp-server/tools/device-push.js';
+import { deviceStateSchema, formatFailure } from '@/mcp-server/tools/device-state.js';
 import { getIconsByCategory } from '@/renderer/icons.js';
 import { THEME_NAMES } from '@/renderer/themes.js';
 import {
   BROWSER_UNAVAILABLE_RECOVERY,
   discoverBrowser,
 } from '@/services/browser/browser-renderer.js';
-import { type DeviceStateSnapshot, getPixooService } from '@/services/pixoo/pixoo-service.js';
+import { getPixooService } from '@/services/pixoo/pixoo-service.js';
 
 const CRAFT_CONTENT: Record<string, string> = {
   text: `## Text Display Guidance
@@ -36,7 +37,7 @@ const CRAFT_CONTENT: Record<string, string> = {
 
 **Shadow + outline:** Add \`shadow: true\` for dark backgrounds; \`outline: true\` for legibility against low-contrast backgrounds.
 
-**Auto-fit:** Single-line text tries the standard font, then compact; set \`font\` to keep one font, and text too wide for it overflows instead of shrinking. Every fit decision appears in \`layout[]\`. Text still too wide shows only its opening characters — set \`effect: "auto"\` to scroll it across the display instead, or \`effect: "scroll"\` to scroll any text.
+**Auto-fit:** With no explicit font, pixoo_display_text tries standard first. If any line is too wide and every line fits compact, the whole block switches to compact. Select \`font\` to keep one font. Check \`layout[]\` for each line. Use \`effect: "auto"\` to scroll only if it still overflows. Explicit \`effect: "scroll"\` scrolls even short text and skips compact fitting for a multi-line block.
 
 **Motion:** \`effect: "float"\` (gentle bob) or \`effect: "pulse"\` (breathing brightness) loops over 20 frames. Motion reads best on short headlines; keep long text static or scrolling.
 
@@ -71,7 +72,7 @@ const CRAFT_CONTENT: Record<string, string> = {
 
 **Progress bar sizing:** 60px wide × 5–8px tall is optimal for readability. Leave at least 2px gap between elements.
 
-**Sparkline guidance:** 60px wide × 12–16px tall. Auto-scales to data range. Use \`kind: "bar"\` for discrete events, \`kind: "line"\` for continuous trends.
+**Sparkline guidance:** Try 60px wide × 12–16px tall. Use \`kind: "bar"\` for discrete events and \`kind: "line"\` for trends. The scale follows the data unless you set bounds. For percentages set \`min: 0\` and \`max: 100\` so two charts show the same change at the same height.
 
 **Color coding:** Use semantic colors — green for good/up, red for bad/down, orange for warning, blue for neutral metrics. Match colors to palettes for visual consistency.
 
@@ -110,7 +111,7 @@ const CRAFT_CONTENT: Record<string, string> = {
 
 **bitmap element:** Use for custom art with explicit palette control. Rows as hex index strings, palette as hex color array. Space or dot = transparent.
 
-**Sprite technique:** \`downsampleSprite\` collapses a sprite sheet to body/dark cell grids — best for character sprites with solid fills. Works from any PNG with transparent background.
+**Sprite technique:** A \`sprite\` samples the visible bounds of one image into a two-color grid. \`cols\` and \`rows\` set the output dimensions at scale 1. Use \`image\` for full color or an animated GIF or WebP.
 
 **Dark backgrounds:** LEDs don't emit light for unlit pixels. Design with dark backgrounds; your art pops against unlit black.
 
@@ -255,17 +256,7 @@ export const pixooDesignBrief = tool('pixoo_design_brief', {
           .describe(
             'Configured display canvas size in pixels (16, 32, or 64). Coordinates are panel pixels and do not scale: lay out for this size.',
           ),
-        reachable: z
-          .boolean()
-          .describe(
-            'True if the device answered. False both when no device is configured and when the configured one does not answer; pixoo://device/status configuredIp (null when unconfigured) tells them apart. Render tools still default to push: true, so pass push: false while this is false.',
-          ),
-        channel: z.string().optional().describe('Current device channel. Absent when unreachable.'),
-        brightness: z
-          .number()
-          .optional()
-          .describe('Current device brightness (0–100). Absent when unreachable.'),
-        screenOn: z.boolean().optional().describe('True if screen is on. Absent when unreachable.'),
+        ...deviceStateSchema.omit({ clockId: true }).shape,
       })
       .describe('Live device state snapshot at the time of the request.'),
     htmlRenderer: z
@@ -294,7 +285,7 @@ export const pixooDesignBrief = tool('pixoo_design_brief', {
 
     // Get device state (don't fail if device unreachable) and the HTML renderer's state
     const [deviceStatus, htmlRenderer] = await Promise.all([
-      svc.getStatus(ctx).catch((): DeviceStateSnapshot => ({ reachable: false })),
+      svc.getStatus(ctx),
       htmlRendererState(cfg),
     ]);
 
@@ -428,6 +419,7 @@ export const pixooDesignBrief = tool('pixoo_design_brief', {
       deviceContext: {
         displaySize: cfg.pixooSize,
         reachable: deviceStatus.reachable,
+        failure: deviceStatus.failure,
         channel: deviceStatus.channel,
         brightness: deviceStatus.brightness,
         screenOn: deviceStatus.screenOn,
@@ -449,6 +441,7 @@ export const pixooDesignBrief = tool('pixoo_design_brief', {
     lines.push(
       `Display size: **${result.deviceContext.displaySize}px** | Reachable: **${result.deviceContext.reachable}**`,
     );
+    if (result.deviceContext.failure) lines.push(formatFailure(result.deviceContext.failure));
     if (result.deviceContext.channel) lines.push(`Channel: ${result.deviceContext.channel}`);
     if (result.deviceContext.brightness !== undefined)
       lines.push(`Brightness: ${result.deviceContext.brightness}`);

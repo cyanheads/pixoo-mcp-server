@@ -9,6 +9,14 @@ import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 
 const ServerConfigSchema = z.object({
   pixooIp: z.string().optional().describe('Device IP on the local network.'),
+  pixooHardware: z
+    .string()
+    .trim()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().nonnegative())
+    .optional()
+    .describe('Hardware number from discovery. Pixoo-64 hardware 96 uses port 9000.'),
   pixooSize: z.coerce
     .number()
     .refine((v) => v === 16 || v === 32 || v === 64, {
@@ -74,6 +82,7 @@ let _config: ServerConfig | undefined;
 export function getServerConfig(): ServerConfig {
   _config ??= parseEnvConfig(ServerConfigSchema, {
     pixooIp: 'PIXOO_IP',
+    pixooHardware: 'PIXOO_HARDWARE',
     pixooSize: 'PIXOO_SIZE',
     pixooOutputDir: 'PIXOO_OUTPUT_DIR',
     pixooPushMinIntervalMs: 'PIXOO_PUSH_MIN_INTERVAL_MS',

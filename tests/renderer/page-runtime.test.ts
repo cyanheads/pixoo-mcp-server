@@ -289,6 +289,8 @@ describe('pixoo page runtime', () => {
       ['palette', { type: 'icon', name: 'check-circle', x: 50, y: 2, palette: 'ember' }],
       ['palette, 16px', { type: 'icon', name: 'heart', x: 4, y: 40, w: 16, h: 16, palette: 'ice' }],
       ['defaults (12px, white, 0,0)', { type: 'icon', name: 'sun' }],
+      ['small sun', { type: 'icon', name: 'sun', x: 9, y: 3, w: 7, h: 7 }],
+      ['small sun ramp', { type: 'icon', name: 'sun', x: 4, y: 8, w: 10, h: 10, palette: 'ice' }],
       ['clipped disk', { type: 'icon', name: 'sun', x: -7, y: 54, w: 16, h: 16, palette: 'ice' }],
       ['vertical head', { type: 'icon', name: 'arrow-up', x: 3, y: 4 }],
       ['vertical ramp', { type: 'icon', name: 'arrow-down', x: 3, y: 4, palette: 'fire' }],

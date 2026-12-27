@@ -1,13 +1,13 @@
 <div align="center">
   <h1>@cyanheads/pixoo-mcp-server</h1>
   <p><b>Render and push styled pixel art, text, dashboards, and animations to Divoom Pixoo LED displays on your local network via MCP. STDIO or Streamable HTTP.</b>
-  <div>8 Tools • 4 Resources</div>
+  <div>10 Tools • 4 Resources</div>
   </p>
 </div>
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-1.5.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/pixoo-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/pixoo-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/pixoo-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-1.5.2-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/pixoo-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.6.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/pixoo-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/pixoo-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.1.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.5.0%2B-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -33,8 +33,10 @@ Divoom Pixoo LED matrix displays on the local network, with the Pixoo-64 as the 
 | `pixoo_compose_scene` | Compose layered scenes of text, icons, widgets, shapes, bitmaps, images, and sprites, static or animated |
 | `pixoo_push_image` | Resize a local or https image to the LED grid and push it, an animated GIF or WebP as an animation |
 | `pixoo_render_html` | Render an HTML page (CSS, SVG, Canvas, WebGL) in a headless browser at the panel size, still or animated frame by frame on a virtual clock, and push it |
-| `pixoo_overlay_text` | Set or clear a device-rendered scrolling text overlay |
-| `pixoo_control_device` | Read or change brightness, screen state, channel, or clock face |
+| `pixoo_overlay_text` | Set a ticker or live panel value over a pushed render, or clear all overlays |
+| `pixoo_control_device` | Read or change brightness, screen state, channel, clock face, units and orientation |
+| `pixoo_list_clock_faces` | Find Divoom clock faces by name, category or ID |
+| `pixoo_run_device_tool` | Run a timer, stopwatch, scoreboard or noise meter, or sound the buzzer |
 | `pixoo_discover_devices` | Find Pixoo devices and their LAN IPs through Divoom's cloud discovery |
 | `pixoo_design_brief` | Craft guidance for a design topic, with live device state and pre-filled next calls |
 
@@ -42,7 +44,7 @@ Divoom Pixoo LED matrix displays on the local network, with the Pixoo-64 as the 
 
 | Resource | Description |
 |:---|:---|
-| `pixoo://device/status` | Live device snapshot: reachability, channel, brightness, screen state, display size |
+| `pixoo://device/status` | Live reachability, channel, screen, brightness, selected face and available settings, plus configured size and IP |
 | `pixoo://reference/themes` | Theme and palette registry |
 | `pixoo://reference/icons` | Built-in icon names by category |
 | `pixoo://reference/design-guide` | Long-form craft guide for the 64px display |
@@ -53,9 +55,10 @@ Tools cover the same ground for tool-only clients: `pixoo_control_device` reads 
 
 ### `pixoo_display_text` <sub>tool</sub>
 
-- `text` as a string or an array of lines; `theme` (`midnight`, `ember`, `claude`, `ice`, `neon`, `forest`, `mono`) sets the background and default palette. `style` takes a `palette` ramp (`ember`, `ice`, `neon`, `fire`, `lavender`, `claude`, `mono`) or a custom `{ from, to }`, plus `shadow`, `outline`, and `scale` 1–8; `position` is semantic or in pixels, and `align` lines up multi-line text
+- `text` as a string or an array of lines; `theme` (`midnight`, `ember`, `claude`, `ice`, `neon`, `forest`, `mono`) sets the background and default palette. `style.color` overrides the theme palette. An explicit `style.palette` wins over both. Choose a `palette` ramp (`ember`, `ice`, `neon`, `fire`, `lavender`, `claude`, `mono`) or a custom `{ from, to }`, plus `shadow`, `outline`, and `scale` 1–8; `position` is semantic or in pixels, and `align` lines up multi-line text
 - `font`: `standard` (5×7) and `compact` (3×5) draw printable ASCII plus `° ← ↑ → ↓ ▲ ▼ ♥ · …`, and any other character (`€`, `’`, a newline inside one string) as `?`, named with its code point and line index in the response `notice`; `numerals` is an 11×18 digit face for clocks and readouts that draws 0–9, space, and `: . - + / % ° ?`, and text holding any other character fails validation, naming those characters
-- `layout[]` reports every fit decision as an `action` (`shrunk-to-compact` when the text fits only in the compact font, `scrolling` when the returned frames scroll, `none` otherwise), the `font` used, and whether each line's box `fits` on the panel; a single line too wide for the panel starts at x 0, cut at the right edge when it does not scroll. Single-line text falls back from the standard to the compact font unless `font` is set — never to `numerals` — and text still too wide only scrolls under `effect: "auto"` or `"scroll"`
+- With `font` omitted, all lines switch to compact if any line is too wide and every line fits at the requested scale in compact. Explicit multi-line `scroll` defaults to standard. An explicit font stays fixed
+- `layout[]` gives each line's box, `font`, `fits` and `action` (`shrunk-to-compact`, `scrolling` or `none`). Without scrolling, an over-wide line or aligned block starts at x 0 and clips on the right. A numeric multi-line `position.x` still places it exactly
 - `effect`: `scroll` makes one pass in up to 40 frames, `auto` scrolls only on overflow, and `float` and `pulse` loop over 20 frames; `frames` reports the count, and the animation pushes as one device animation
 
 ---
@@ -64,8 +67,15 @@ Tools cover the same ground for tool-only clients: `pixoo_control_device` reads 
 
 - Up to 50 `elements` drawn back-to-front: `text` (in the same three fonts as `pixoo_display_text`), `icon`, `rect`, `circle`, `line`, `progress`, `sparkline`, `bitmap`, `pixels`, `image` (absolute path or https URL, drawn upright by its EXIF orientation, with the same `finish` as `pixoo_push_image`), `sprite` (absolute path). The `background` is a solid color, a `v` / `h` / `r` gradient, or a `theme`
 - Every element takes `opacity` (each pixel lands at its own alpha × `opacity`, so soft edges fade evenly) and `blend`: `normal`, `add` (glows and light beams), `screen`, or `multiply`. `line` and outline `circle` take `strokeWidth` and `antialias`, and a `rect` border takes `strokeWidth`, growing inward; either field on a shape that draws no stroke fails validation, naming it
-- Returns `layout[]`: each element's placed box — for a wide or anti-aliased stroke, every pixel it draws — and whether it `fits` on the panel. Elements are placed as given and never refit, so `action` is always `none`. An absolute `output` path saves the first frame as a PNG in place of the `PIXOO_OUTPUT_DIR` auto-save. Typed failures: `asset_not_found`, `invalid_image` (an image or sprite that was read but does not decode), `invalid_color`, `unknown_icon`, `invalid_output_path`
-- Animation through per-element `effect` presets (`float`, `scroll-left`, `scroll-right`, `pulse`, `blink`, `twinkle`, `drift`, `fade-in`, `fade-out`) or raw `animate` keyframes over `dx`, `dy`, `opacity` (numbers or numeric strings), `visible` (`true`/`false`), and `color` (interpolated through RGB on any element with a `color`), each track holding at least one keyframe; `frames` 1–800 (default 1: on a one-frame scene nothing animates, and the `notice` names each element that sets an `effect` or an `animate` track of 2 or more keyframes and says to set `frames`), `speed` 10–2000 ms per frame (default 150). Past 40 frames the scene plays as one GIF the device downloads from this host, with `speed` rounded to 10 ms. An element takes `effect` or `animate`, not both. An effect's `amplitude` sets the movement of `float`, `scroll-*`, and `drift`, and the 0–1 depth of the `pulse` and `twinkle` opacity dip
+- For an `icon`, give exactly one registry `name` or filled SVG path `d`. Copy the source `viewBox`, including its origin (e.g. `"0 -960 960 960"`). Default `"0 0 16 16"`. A `bitmap` uses hex digits `0`–`F` in either case to index its palette, with space and `.` transparent. An invalid index fails at the first bad cell
+- A `sparkline` scales to its data unless you supply `min`, `max` or both. Set `min: 0, max: 100` for comparable percentage charts. Values outside the range draw at the nearest edge and `notice` reports how many
+- A `sprite` reduces one image's visible bounds to `cols` × `rows` cells in `bodyColor` and `darkColor`. Transparent and near-white samples leave empty cells. Use `image` for full color or animation
+- `layout[]` reports each element in input order at its first visible frame with positive opacity. Its box includes wide or anti-aliased strokes and overhanging progress labels. `fits` checks that box only, so later motion may clip. `action` is always `none`. Multi-frame scenes flag elements that never draw
+- An absolute, normalized `output` path saves the first frame as a PNG in place of the `PIXOO_OUTPUT_DIR` auto-save. Typed failures include `asset_not_found`, `invalid_image` (read but undecodable), `invalid_color`, `unknown_icon`, `invalid_icon` and `invalid_output_path`
+- Set `frames` (1–800, default 1) and `speed` (10–2000 ms per frame, default 150). Past 40 frames the device downloads one GIF with frame delays rounded to 10 ms. A still scene warns about effects and tracks with multiple keyframes
+- Animated GIF and WebP `image` elements loop at their source delays, sampled at scene speed. Short frames may fall between samples. A still scene shows the first image. A notice flags still previews of animations, sources sampled down to 800 frames and scenes too short for a loop
+- Use one `effect` per element or raw `animate` tracks. `amplitude` controls movement on `float`, `drift`, `scroll-left` and `scroll-right`, or the 0–1 opacity dip on `pulse` and `twinkle`. Set `period` above zero for float, drift, pulse and twinkle, and at least 2 frames for `blink`. Use `phase: 0.5` for a half-cycle offset. Scrolls, `fade-in` and `fade-out` ignore period and phase
+- Each track takes one or more `[frame, value]` pairs, sorted by frame with ties kept in input order. `dx`, `dy` and `opacity` interpolate numbers or numeric strings, `visible` switches booleans at the midpoint, and `color` interpolates through RGB on elements with a color field
 
 ---
 
@@ -118,22 +128,44 @@ Tools cover the same ground for tool-only clients: `pixoo_control_device` reads 
 
 ### `pixoo_overlay_text` <sub>tool</sub>
 
-- `mode: "set"` or `"clear"` on one of 20 slots (`id` 0–19). `set` requires `text` and takes a device `font` ID (0–114), `x` / `y` within `PIXOO_SIZE`, `color`, `speed` (0–100), `direction`, `align`, and `width`
-- Returns `acknowledged`, `mode`, and `id`. The device renders the overlay, so there is no preview, and it persists across channel switches until cleared
+- Push the background first. `mode: "set"` writes one slot (`id` 0–19) without switching channels. The device renders it, so there is no preview or guarantee it stays visible after a channel change
+- `content: "text"` (default) takes a nonempty `text` under 512 UTF-8 bytes, animation `font` 0–7 (default 0) and `width` from 16 through the panel size (default full width). Height is fixed at 16
+- For a live item, omit `text` and choose `time`, `time-seconds`, `date`, `weekday`, `temperature`, `temperature-high`, `temperature-low` or `weather`. The panel supplies the clock, location and units. These use separate display-list fonts (IDs 0–114, default 2). Glyph coverage depends on firmware. The box must fit, with `width` defaulting to the remaining columns and `height` to 16
+- Place the origin `x` / `y` inside the panel. Set `color`, `direction` and `align` as needed. `speed` is milliseconds per scroll step (0–100, default 50), so higher is slower
+- Returns `acknowledged`, `mode` and `id`. Set also returns `content` and `deviceState`. Check `notice` for a dark screen or a channel other than `custom`
+- **Clear removes all overlays**, including live items. `{"mode":"clear","id":0}` requires and echoes an ID but ignores it for clearing. Reapply anything you want to keep. See [Divoom's Pixoo-64 guide](https://github.com/DivoomDevelop/mcp-divoom-lan/blob/main/resources/pixoo64/guide.md)
 
 ---
 
 ### `pixoo_control_device` <sub>tool</sub>
 
-- No params reads state; any of `brightness` (0–100), `screen` (`on` / `off`), `channel` (`faces` / `cloud` / `visualizer` / `custom`), or `clockFaceId` is applied before the read-back
-- Returns `reachable`, `channel`, `brightness`, `screenOn`, and `clockId` (absent when unreachable) plus `applied`; a failed setting is left out of `applied` and named in the notice instead of failing the call
+- No arguments reads state. Set any combination of `brightness` (0–100), `screen` (`on` / `off`), `channel` (`faces` / `cloud` / `visualizer` / `custom`) and `clockFaceId` before read-back. The channel changes before the face
+- `hourFormat` (`12h` / `24h`) and `temperatureUnit` (`celsius` / `fahrenheit`) affect device faces, leaving rendered pixels alone. `rotation` takes 0, 90, 180 or 270 degrees and `mirror` takes a boolean. Divoom documents all four settings as resetting on power loss
+- `applied` lists acknowledged settings. Failed setters appear in `notice`. A failed status read returns `reachable: false` with `failure.reason` and `failure.message`. A successful channel read can still lack configuration fields such as `brightness`, `screenOn` or `clockId`
+- `clockId` is the selected face when reported, even on another channel. Use `pixoo_list_clock_faces` to identify it
+
+---
+
+### `pixoo_list_clock_faces` <sub>tool</sub>
+
+- Searches Divoom's public catalog without a device. Combine `query` (all words in the name), `category` (exact name, ignoring case) and `ids` (any listed ID). Results are cached for 24 hours
+- Each entry in `faces` gives a `name`, `category` and `clockFaceId`. Names may repeat. Pass the chosen ID with `channel: "faces"` to `pixoo_control_device`. The catalog cannot confirm support on your panel
+- `limit` defaults to 50 and caps at 500. Pass `nextOffset` as `offset` for the next page. When `notice` names missing categories, `total` excludes them. Retry from offset 0 before concluding a face is absent. A failed category list or no readable requested category fails as `catalog_unavailable`
+
+---
+
+### `pixoo_run_device_tool` <sub>tool</sub>
+
+- `{"tool":"timer","action":"start","seconds":600}` starts a countdown. Only start takes a duration, in positive whole seconds. `timer`, `stopwatch` and `noise_meter` accept `start` and `stop`. Only the stopwatch accepts `reset`
+- `scoreboard` takes `blue` and `red` (0–999 each). `buzzer` takes positive `onMs` and `totalMs` plus nonnegative `offMs`, all whole milliseconds. Omit `action` for both
+- Check `acknowledged`, `applied` and `deviceState`. Acknowledgement confirms the command only. A display tool may replace the current view and stopping may leave it changed. Check the panel before repeating a start or sounding the buzzer again
 
 ---
 
 ### `pixoo_discover_devices` <sub>tool</sub>
 
 - Queries Divoom's cloud endpoint (`app.divoom-gz.com`), so it needs internet access; `timeoutMs` 1000–30000 (default 5000)
-- Returns each device's `name`, `id`, and `ip`; with `PIXOO_IP` set, `configuredIpFound` says whether it matched. An unreachable endpoint fails as `discovery_failed`
+- Returns `ip` and, when available, `name`, `id` and `hardware`. `configuredIpFound` compares addresses only. If a partial list cannot rule out a match, the field is absent. Check `notice` for omitted records and hardware mismatches. Cloud failures return `discovery_failed`
 
 ---
 
@@ -146,8 +178,8 @@ Tools cover the same ground for tool-only clients: `pixoo_control_device` reads 
 
 ### `pixoo://device/status` <sub>resource</sub>
 
-- Uncached live read: `reachable`, `channel`, `brightness`, `screenOn`, `clockId`, `displaySize`, `configuredIp`
-- Returns `reachable: false` rather than an error when the device can't be reached, something other than a Pixoo answers at `PIXOO_IP`, or `PIXOO_IP` is unset
+- Uncached read of `reachable`, available `channel`, `brightness`, `screenOn`, `clockId` and the four device settings, plus `displaySize` and `configuredIp` (null when unset)
+- Failed reads include a `failure` with guidance and a reason — `no_device_configured`, `device_unreachable`, `device_http_error`, `device_rejected` or `device_invalid_response`. The same diagnostic appears in the design brief's `deviceContext` and failed command read-backs
 
 ---
 
@@ -177,19 +209,22 @@ Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): s
 Pixoo-specific:
 
 - All composition happens on the host in an RGBA canvas pipeline (`@cyanheads/pixoo-toolkit`); the device receives finished RGB frames
-- Pushes switch the device to the custom channel and run one at a time, spaced by `PIXOO_PUSH_MIN_INTERVAL_MS` (default 1000) so rapid pushes don't freeze the device
+- Pushes try to switch the device to the custom channel and run one at a time, spaced by `PIXOO_PUSH_MIN_INTERVAL_MS` (default 1000) so rapid pushes don't freeze the device
 - Up to 40 animation frames push one request each; more frame pushes make the device unstable. Past 40, `pixoo_compose_scene`, `pixoo_push_image`, and `pixoo_render_html` (up to 800 frames) serve one GIF from a one-shot listener on this host, which the device downloads and loops, so the device must be able to reach this host. `pixoo_display_text` stays within 40
 
 Agent-friendly output:
 
 - Preview on every render: `pixoo_display_text`, `pixoo_compose_scene`, `pixoo_push_image`, and `pixoo_render_html` return the frame as an 8× upscaled PNG image block, pushed or not, so `push: false` checks a design with no device attached. Animations preview as a grid of their frames (every frame while 1× tiles fit the 512 px sheet, an even sample past that), since GIF display varies across MCP clients; the GIF itself is saved to `PIXOO_OUTPUT_DIR` when set — an 8× preview GIF, or past 40 frames the panel-size GIF the device downloads
 - Layout transparency: `layout[]` reports every renderer decision (font fallback, scrolling, and whether each box fits on the panel) so agents can refine a design
-- Device truth: `pushed` reflects the device ACK (past 40 frames, the ACK of the play plus the device's request for the GIF, with the whole file handed to the OS to send; the device does not confirm receipt), and the `deviceState` read back after a push comes with a notice naming the fix when the render won't be visible (screen off, brightness ≤ 10, off the custom channel)
+- Device truth: `pushed` reflects the device ACK (past 40 frames, the ACK of the play plus the device's request for the GIF, with the whole file handed to the OS to send; the device does not confirm receipt), and the `deviceState` read back after a push comes with a notice naming the fix when the render may be hidden (screen off, brightness ≤ 10, off the custom channel)
+- When known, `deviceState.previousChannel` gives the channel before the push, even if already `custom`. To return to a clock, record `clockId` **before** pushing, then use `pixoo_control_device` with `channel: "faces"` and that ID as `clockFaceId`. The post-push `clockId` is a fresh read
 - Renders survive failed pushes: on all four render tools, the typed error (`device_unreachable`, `device_http_error`, `device_rejected`, `device_invalid_response`, `gif_serve_failed`, `no_device_configured`) carries `outputFiles` pointing at the saved preview (the `PIXOO_OUTPUT_DIR` copy, or a temp file when that is unset)
 
 ## Getting started
 
-Add it to Claude Code, with `PIXOO_IP` set to your Pixoo's LAN address (`pixoo_discover_devices` finds it if you don't know it):
+Set `PIXOO_IP` to your panel's LAN address. If you don't know it, start without it and run `pixoo_discover_devices`. For a Pixoo-64 reporting `hardware: 96`, also set `PIXOO_HARDWARE=96`. Restart after changing either setting.
+
+To add the server in Claude Code, run
 
 ```sh
 claude mcp add pixoo-mcp-server -e PIXOO_IP=192.168.1.50 -- npx -y @cyanheads/pixoo-mcp-server
@@ -215,7 +250,8 @@ For other clients, add this to the MCP config file:
 
 | Variable | Description | Default |
 |:---|:---|:---|
-| `PIXOO_IP` | Device IP on the local network. **Required** for pushes, overlays, and device control; discovery, design briefs, and `push: false` renders work without it. | — |
+| `PIXOO_IP` | LAN address required for device writes. Discovery, face searches, design briefs and `push: false` renders work without it. | — |
+| `PIXOO_HARDWARE` | Optional hardware number from discovery. `96` selects the [Pixoo-64 endpoint](https://docin.divoom-gz.com/web/#/5/57) on port 9000. Other values, including 90 and 92, use port 80. | unset (port 80) |
 | `PIXOO_SIZE` | Display size in pixels: `16`, `32`, or `64`. | `64` |
 | `PIXOO_OUTPUT_DIR` | Directory where render tools save preview PNG and GIF files. A relative path resolves against the directory the server was launched from, so the saved paths it reports are absolute. Unset, previews are returned only in the response. | — |
 | `PIXOO_PUSH_MIN_INTERVAL_MS` | Minimum gap between device pushes, in ms. | `1000` |
@@ -245,7 +281,7 @@ When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/repor
 
 ### Local development
 
-Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+) and a Divoom Pixoo on the local network (Pixoo-64, Pixoo-32, or Pixoo-16).
+Requires [Bun v1.5.0](https://bun.sh/) or higher (or Node.js v24+). To send commands, use a Divoom Pixoo on the local network (Pixoo-64, Pixoo-32 or Pixoo-16).
 
 The HTML renderer also needs [chrome-headless-shell](https://developer.chrome.com/docs/automation-and-testing/headless-chrome-shell). `npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer` installs it where the server looks by default. Installed anywhere else with `--path <dir>`, set `PIXOO_BROWSER_PATH` to the executable path the install prints. The server launches it headless, with no DevTools port, only when a render needs it.
 
@@ -322,7 +358,7 @@ The image defaults to HTTP transport, stateless session mode, and logs to `/var/
 | `src/config/` | Server-specific environment variable parsing and validation with Zod. |
 | `src/mcp-server/tools/` | Tool definitions (`*.tool.ts`), the shared post-render push path, and the shared `finish` input schema. |
 | `src/mcp-server/resources/` | Resource definitions (`*.resource.ts`). |
-| `src/services/pixoo/` | `PixooService`: wraps `@cyanheads/pixoo-toolkit` with push pacing, result mapping, and device state reads. |
+| `src/services/pixoo/` | `PixooService`, the local hardware 96 adapter, Divoom discovery and the public clock catalog. |
 | `src/services/browser/` | `BrowserRenderer`: renders HTML in an isolated headless chrome-headless-shell, driven over the DevTools Protocol pipe, and captures it as a panel frame. |
 | `src/renderer/` | Pure rendering pipeline with no device dependency: element renderers, styled-text engine, themes, icons, effect compiler, palette finishing, preview encoding, remote image fetch, and the virtual clock injected into HTML pages. |
 | `tests/` | Unit and integration tests mirroring `src/`. |

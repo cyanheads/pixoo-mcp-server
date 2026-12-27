@@ -91,7 +91,15 @@ describe('pixooDeviceStatusResource', () => {
       const params = pixooDeviceStatusResource.params!.parse({});
       const result = await pixooDeviceStatusResource.handler(params, createMockContext());
 
-      expect(result).toEqual({ reachable: false, displaySize: 64, configuredIp: '127.0.0.1' });
+      expect(result).toEqual({
+        reachable: false,
+        displaySize: 64,
+        configuredIp: '127.0.0.1',
+        failure: {
+          reason: 'device_invalid_response',
+          message: expect.stringContaining('PIXOO_IP'),
+        },
+      });
       expect(device.commands).toEqual(['Channel/GetIndex']);
     } finally {
       await device.close();

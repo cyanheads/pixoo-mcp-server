@@ -45,7 +45,10 @@ export async function pushKeepingPreview(
  * that fixes it. Undefined when the device reads as visible, or when the read-back
  * never reached it and there is nothing to judge.
  */
-export function visibilityNotice(state: DeviceStateSnapshot): string | undefined {
+export function visibilityNotice(
+  state: DeviceStateSnapshot,
+  operation: 'push' | 'overlay' | 'tool' = 'push',
+): string | undefined {
   if (!state.reachable) return;
   const problems: string[] = [];
   if (state.screenOn === false) {
@@ -54,11 +57,19 @@ export function visibilityNotice(state: DeviceStateSnapshot): string | undefined
   if (state.brightness !== undefined && state.brightness <= DIM_BRIGHTNESS) {
     problems.push(`brightness is ${state.brightness} (pixoo_control_device with brightness: 80)`);
   }
-  if (state.channel !== undefined && state.channel !== 'custom') {
+  if (operation !== 'tool' && state.channel !== undefined && state.channel !== 'custom') {
     problems.push(
-      `the device is on the ${state.channel} channel (pixoo_control_device with channel: "custom")`,
+      operation === 'overlay'
+        ? `the device is on the ${state.channel} channel (push a render first, then set the overlay again)`
+        : `the device is on the ${state.channel} channel (pixoo_control_device with channel: "custom")`,
     );
   }
   if (problems.length === 0) return;
-  return `Pushed, but the render may not be visible: ${problems.join('; ')}.`;
+  const subject =
+    operation === 'push'
+      ? 'Pushed, but the render'
+      : operation === 'overlay'
+        ? 'Set, but the overlay'
+        : 'The device tool';
+  return `${subject} may not be visible: ${problems.join('; ')}.`;
 }

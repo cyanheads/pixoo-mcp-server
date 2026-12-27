@@ -289,6 +289,11 @@ export class FakeCdpEndpoint {
 
   #accept(socket: Socket): void {
     this.#sockets.add(socket);
+    // A deliberately killed bridge can reset the TCP connection before the last reply drains.
+    socket.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ECONNRESET') throw error;
+      socket.destroy();
+    });
     socket.once('close', () => this.#sockets.delete(socket));
     let head = Buffer.alloc(0);
     const onData = (chunk: Buffer) => {

@@ -1029,6 +1029,8 @@ describe('lifecycle', () => {
     const profile = profileOf();
     await renderer.close();
     expect(commandsOf('Browser.close')).toHaveLength(1);
+    // The fake endpoint observes the socket close independently of the child's exit.
+    await browser().disconnected;
     expect(browser().isConnected).toBe(false);
     expect(alive(pid)).toBe(false);
     expect(await exists(profile)).toBe(false);
